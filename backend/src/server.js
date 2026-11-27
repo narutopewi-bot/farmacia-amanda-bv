@@ -144,9 +144,9 @@ app.put('/api/settings', (req, res) => {
         fiscal_serial = COALESCE(?, fiscal_serial)
       WHERE id = 1
     `).run(
-      pharmacy_name || 'Farmacia FarmaSalud C.A.',
-      rif || 'J-40192841-0',
-      sanitary_license || 'MSAS-9821',
+      pharmacy_name || 'Expendio de Medicinas Amanda B&V C.A.',
+      rif || 'J-503951060',
+      sanitary_license || 'SICM: 50530',
       phone || '',
       address || '',
       welcome_message || '',
@@ -301,7 +301,7 @@ app.post('/api/sales/:id/void', (req, res) => {
     if (sale.status === 'VOIDED') return res.status(400).json({ error: 'Esta venta ya se encuentra anulada' });
 
     const items = db.prepare(`
-      SELECT si.*, p.name as product_name, p.code as product_code
+      SELECT si.*, p.name as product_name, p.code as product_code, p.has_iva, p.iva_percent
       FROM sale_items si
       JOIN products p ON si.product_id = p.id
       WHERE si.sale_id = ?
@@ -1081,6 +1081,10 @@ app.put('/api/batches/:id', (req, res) => {
     const newExpiry = expiry_date !== undefined ? String(expiry_date).trim() : existing.expiry_date;
     const newStock = stock !== undefined ? Number(stock) : existing.stock;
 
+    if (!Number.isFinite(newStock) || newStock < 0) {
+      return res.status(400).json({ error: 'La existencia del lote no puede ser negativa.' });
+    }
+
     db.prepare(`
       UPDATE batches SET
         batch_number = ?,
@@ -1090,16 +1094,17 @@ app.put('/api/batches/:id', (req, res) => {
     `).run(newBatchNumber, newExpiry, newStock, batchId);
 
     // Si se modificó la cantidad en existencia, registrar movimiento de auditoría
-    if (stock !== undefined && Number(stock) !== existing.stock) {
-      const diff = Number(stock) - existing.stock;
+    if (stock !== undefined && newStock !== existing.stock) {
+      const diff = newStock - existing.stock;
       db.prepare(`
         INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason)
         VALUES (?, ?, 'ADJUSTMENT', ?, 'Modificación manual de lote')
       `).run(existing.product_id, batchId, diff);
     }
 
+    const updatedProduct = getProductWithStock(existing.product_id);
     broadcastStockUpdate(existing.product_id);
-    res.json({ success: true, message: 'Lote actualizado correctamente' });
+    res.json({ success: true, message: 'Lote actualizado correctamente', product: updatedProduct });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1123,6 +1128,19 @@ app.delete('/api/batches/:id', (req, res) => {
 // ==========================================
 // 2. VENTAS Y FACTURACIÓN (POS)
 // ==========================================
+/** Genera el siguiente número de factura correlativo evitando colisiones. */
+function generateNextInvoiceNumber() {
+  const row = db.prepare('SELECT COALESCE(MAX(id), 0) as maxId FROM sales').get();
+  let nextNum = (row ? row.maxId : 0) + 1;
+  let candidate = `FAC-${String(nextNum).padStart(6, '0')}`;
+  const checkStmt = db.prepare('SELECT 1 FROM sales WHERE invoice_number = ?');
+  while (checkStmt.get(candidate)) {
+    nextNum += 1;
+    candidate = `FAC-${String(nextNum).padStart(6, '0')}`;
+  }
+  return candidate;
+}
+
 app.post('/api/sales', async (req, res) => {
   const transaction = db.transaction(() => {
     const {
@@ -1169,9 +1187,7 @@ app.post('/api/sales', async (req, res) => {
     let primaryPaymentMethod = payment_method || (payments.length > 1 ? 'MIXED' : (payments[0]?.payment_method || 'CASH'));
 
     // Generate sequential invoice number
-    const lastSale = db.prepare(`SELECT id FROM sales ORDER BY id DESC LIMIT 1`).get();
-    const nextNum = (lastSale ? lastSale.id : 0) + 1;
-    const invoiceNumber = `FAC-${String(nextNum).padStart(6, '0')}`;
+    const invoiceNumber = generateNextInvoiceNumber();
 
     const isCredit = (primaryPaymentMethod === 'CREDIT' || payments.some(p => p.payment_method === 'CREDIT')) ? 1 : 0;
 
@@ -1256,14 +1272,20 @@ app.post('/api/sales', async (req, res) => {
   });
 
   try {
-    const saleResult = transaction();
+    const saleResult = transaction.immediate();
 
     // Emisión Fiscal automática si está habilitada
     let fiscalData = null;
     try {
       const customer = req.body.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(req.body.customer_id) : {};
       const fullSale = db.prepare('SELECT * FROM sales WHERE id = ?').get(saleResult.saleId);
-      const fiscalRes = await executeFiscalInvoice(fullSale, req.body.items, customer);
+      const saleItemsWithTax = db.prepare(`
+        SELECT si.*, p.name as product_name, p.has_iva, p.iva_percent
+        FROM sale_items si
+        LEFT JOIN products p ON si.product_id = p.id
+        WHERE si.sale_id = ?
+      `).all(saleResult.saleId);
+      const fiscalRes = await executeFiscalInvoice(fullSale, saleItemsWithTax, customer);
       if (fiscalRes && fiscalRes.fiscal_mode && fiscalRes.fiscal_invoice_number) {
         db.prepare('UPDATE sales SET fiscal_invoice_number = ?, fiscal_serial = ? WHERE id = ?')
           .run(fiscalRes.fiscal_invoice_number, fiscalRes.fiscal_serial, saleResult.saleId);
@@ -1326,7 +1348,7 @@ app.get('/api/sales/:id', (req, res) => {
     if (!sale) return res.status(404).json({ error: 'Venta no encontrada' });
 
     sale.items = db.prepare(`
-      SELECT si.*, p.name as product_name, p.code as product_code, b.batch_number, b.expiry_date
+      SELECT si.*, p.name as product_name, p.code as product_code, p.has_iva, p.iva_percent, b.batch_number, b.expiry_date
       FROM sale_items si
       JOIN products p ON si.product_id = p.id
       LEFT JOIN batches b ON si.batch_id = b.id
@@ -1458,7 +1480,7 @@ app.post('/api/customers/:id/pay-credit', (req, res) => {
   });
 
   try {
-    const result = transaction();
+    const result = transaction.immediate();
     res.json({ success: true, ...result });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1622,7 +1644,7 @@ app.post('/api/purchases', (req, res) => {
   });
 
   try {
-    const result = transaction();
+    const result = transaction.immediate();
 
     // Broadcast stock updates
     for (const item of req.body.items) {
@@ -1661,20 +1683,89 @@ app.post('/api/warehouses', (req, res) => {
 });
 
 app.post('/api/inventory/adjust', (req, res) => {
-  try {
-    const { product_id, batch_id, quantity, reason, type } = req.body;
+  const tx = db.transaction(() => {
+    const { product_id, batch_id, quantity, reason, type, employee_id } = req.body;
+    const prodId = Number(product_id);
     const qty = Number(quantity); // positive to add, negative to deduct
-    db.prepare(`UPDATE batches SET stock = stock + ? WHERE id = ?`).run(qty, batch_id);
 
-    db.prepare(`
-      INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(product_id, batch_id, type || 'ADJUSTMENT', qty, reason || 'Ajuste manual de inventario');
+    if (!prodId || !Number.isFinite(qty) || qty === 0) {
+      throw new Error('Debe especificar un producto y una cantidad válida distinta de cero.');
+    }
 
-    broadcastStockUpdate(product_id);
-    res.json({ success: true });
+    const prod = db.prepare('SELECT id, name, cost_price FROM products WHERE id = ?').get(prodId);
+    if (!prod) {
+      throw new Error('Producto no encontrado.');
+    }
+
+    const movementType = type || (qty < 0 ? 'WASTE' : 'ADJUSTMENT');
+    const cleanReason = (reason || (qty < 0 ? 'Salida / Ajuste manual de inventario' : 'Entrada / Ajuste manual de inventario')).trim();
+    const empId = employee_id ? Number(employee_id) : null;
+
+    if (batch_id) {
+      const batch = db.prepare('SELECT * FROM batches WHERE id = ? AND product_id = ?').get(Number(batch_id), prodId);
+      if (!batch) {
+        throw new Error('El lote seleccionado no existe para este producto.');
+      }
+      const nextStock = batch.stock + qty;
+      if (nextStock < 0) {
+        throw new Error(`No se puede restar ${Math.abs(qty)} unidades del lote "${batch.batch_number}". Disponible: ${batch.stock}.`);
+      }
+
+      db.prepare('UPDATE batches SET stock = ? WHERE id = ?').run(nextStock, batch.id);
+      db.prepare(`
+        INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason, employee_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(prodId, batch.id, movementType, qty, cleanReason, empId);
+    } else if (qty < 0) {
+      // Descuento automático por FEFO (del lote más próximo a vencer al más lejano)
+      let remainingToDeduct = Math.abs(qty);
+      const batches = db.prepare('SELECT * FROM batches WHERE product_id = ? AND stock > 0 ORDER BY expiry_date ASC').all(prodId);
+      const totalAvail = batches.reduce((acc, b) => acc + b.stock, 0);
+
+      if (totalAvail < remainingToDeduct) {
+        throw new Error(`Stock insuficiente para "${prod.name}". Intentó restar ${remainingToDeduct}, disponible: ${totalAvail}.`);
+      }
+
+      for (const b of batches) {
+        if (remainingToDeduct <= 0) break;
+        const take = Math.min(b.stock, remainingToDeduct);
+        db.prepare('UPDATE batches SET stock = stock - ? WHERE id = ?').run(take, b.id);
+        db.prepare(`
+          INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason, employee_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(prodId, b.id, movementType, -take, cleanReason, empId);
+        remainingToDeduct -= take;
+      }
+    } else {
+      // Suma sin lote especificado: sumar al último lote activo o crear lote de ajuste
+      const targetBatch = db.prepare('SELECT * FROM batches WHERE product_id = ? ORDER BY expiry_date DESC, id DESC LIMIT 1').get(prodId);
+      if (targetBatch) {
+        db.prepare('UPDATE batches SET stock = stock + ? WHERE id = ?').run(qty, targetBatch.id);
+        db.prepare(`
+          INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason, employee_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(prodId, targetBatch.id, movementType, qty, cleanReason, empId);
+      } else {
+        const ins = db.prepare(`
+          INSERT INTO batches (product_id, batch_number, expiry_date, stock, initial_stock, cost_price)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(prodId, `AJ-${Date.now().toString().slice(-6)}`, '2028-12-31', qty, qty, prod.cost_price || 0);
+        db.prepare(`
+          INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason, employee_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(prodId, ins.lastInsertRowid, movementType, qty, cleanReason, empId);
+      }
+    }
+
+    return getProductWithStock(prodId);
+  });
+
+  try {
+    const updatedProduct = tx.immediate();
+    broadcastStockUpdate(Number(req.body.product_id));
+    res.json({ success: true, product: updatedProduct });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -2512,7 +2603,7 @@ app.post('/api/orders', (req, res) => {
   });
 
   try {
-    const result = transaction();
+    const result = transaction.immediate();
 
     // Fetch full order for socket broadcast
     const fullOrder = db.prepare('SELECT * FROM online_orders WHERE id = ?').get(result.orderId);
@@ -2611,9 +2702,7 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
     }
 
     // 5. Generar número de factura correlativo
-    const lastSale = db.prepare(`SELECT id FROM sales ORDER BY id DESC LIMIT 1`).get();
-    const nextNum = (lastSale ? lastSale.id : 0) + 1;
-    const invoiceNumber = `FAC-${String(nextNum).padStart(6, '0')}`;
+    const invoiceNumber = generateNextInvoiceNumber();
 
     // 6. Insertar venta asociada a la caja abierta
     const saleRes = db.prepare(`
@@ -2712,7 +2801,7 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
   });
 
   try {
-    const result = transaction();
+    const result = transaction.immediate();
 
     // Broadcast stock updates
     for (const it of result.orderItems) {

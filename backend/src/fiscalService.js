@@ -100,7 +100,7 @@ export async function executeFiscalInvoice(sale, items, customer = {}) {
           name: sanitizeText(item.product_name || item.name || 'MEDICAMENTO', 38),
           quantity: Number(item.quantity) || 1,
           salePrice: Number(item.unit_price || 0) * rate, // precio unitario en Bs.
-          taxPercentage: (item.has_iva === 0 || item.iva_percent === 0) ? 0 : 16
+          taxPercentage: item.has_iva === 1 ? Number(item.iva_percent ?? 16) : 0
         })),
         total: totalBs,
         exchangeRate: rate,

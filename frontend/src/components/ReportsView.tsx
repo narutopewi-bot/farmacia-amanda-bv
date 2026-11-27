@@ -7,6 +7,7 @@ import {
   Sparkles, Check, ChevronRight, X, AlertTriangle, Trash2, Receipt, Search
 } from 'lucide-react';
 import { Settings } from '../types';
+import { mapSaleItemsToFiscal } from '../utils/fiscal';
 import { InventoryReportView } from './InventoryReportView';
 import { OnlineOrdersReportView } from './OnlineOrdersReportView';
 
@@ -121,12 +122,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
               address: 'ARENALES, TORRES, LARA',
               phone: ''
             },
-            items: saleItems.map((it: any) => ({
-              name: it.product_name || 'MEDICAMENTO',
-              quantity: Number(it.quantity) || 1,
-              salePrice: Number(it.unit_price || 0) * effectiveRate,
-              taxPercentage: 0
-            })),
+            items: mapSaleItemsToFiscal(saleItems, effectiveRate),
             total: Number(fullSale.total || 0) * effectiveRate,
             exchangeRate: effectiveRate,
             isConvertedToVes: true,

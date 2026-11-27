@@ -406,10 +406,25 @@ export function initDatabase() {
 
   seedInitialData();
 
-  // Migración para sincronizar correlativo y serial oficial SENIAT de FAC-000001
+  // Migración idempotente para sincronizar datos iniciales de Amanda B&V C.A. y FAC-000001 sin pisar ediciones posteriores
   try {
-    db.prepare("UPDATE sales SET fiscal_invoice_number = '00016621', fiscal_serial = 'ZZP0014899', created_at = '2026-11-02 21:33:00' WHERE invoice_number = 'FAC-000001'").run();
-    db.prepare("UPDATE settings SET fiscal_serial = 'ZZP0014899', rif = 'J-503951060', pharmacy_name = 'Expendio de Medicinas Amanda B&V C.A.', address = 'Calle La Esperanza Local Nro S/N Sector 1 Arenales Edo Lara Zona Postal 3050' WHERE id = 1").run();
+    db.prepare(`
+      UPDATE sales
+      SET fiscal_invoice_number = '00016621',
+          fiscal_serial = 'ZZP0014899',
+          created_at = '2026-11-02 21:33:00'
+      WHERE invoice_number = 'FAC-000001'
+        AND (fiscal_invoice_number IS NULL OR fiscal_invoice_number = '')
+    `).run();
+
+    db.prepare(`
+      UPDATE settings
+      SET fiscal_serial = CASE WHEN fiscal_serial IS NULL OR fiscal_serial = '' THEN 'ZZP0014899' ELSE fiscal_serial END,
+          rif = CASE WHEN rif IS NULL OR rif = '' OR rif = 'J-40192841-0' THEN 'J-503951060' ELSE rif END,
+          pharmacy_name = CASE WHEN pharmacy_name IS NULL OR pharmacy_name = '' OR pharmacy_name LIKE '%FarmaSalud%' THEN 'Expendio de Medicinas Amanda B&V C.A.' ELSE pharmacy_name END,
+          address = CASE WHEN address IS NULL OR address = '' OR address LIKE '%Los Rosales%' THEN 'Calle La Esperanza Local Nro S/N Sector 1 Arenales Edo Lara Zona Postal 3050' ELSE address END
+      WHERE id = 1
+    `).run();
   } catch(e){}
 
   // Auto-seed maestro si la base de datos está vacía o tiene menos de 50 productos

@@ -190,6 +190,8 @@ export interface SaleItem {
   product_id: number;
   product_name?: string;
   product_code?: string;
+  has_iva?: number;
+  iva_percent?: number;
   batch_number?: string;
   expiry_date?: string;
   quantity: number;

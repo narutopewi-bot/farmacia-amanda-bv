@@ -7,7 +7,7 @@
     "start": "node src/server.js"
   },
   "dependencies": {
-    "better-sqlite3": "^11.8.1",
+    "better-sqlite3": "^12.11.1",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
     "express": "^4.21.2",

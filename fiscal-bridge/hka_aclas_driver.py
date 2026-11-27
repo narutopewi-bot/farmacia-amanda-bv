@@ -374,6 +374,66 @@ class HkaAclasDriver:
         except Exception as e:
             return None, f"Error al parsear trama S1: {str(e)}"
 
+    def get_s3_data(self):
+        """
+        Consulta el estado S3 de la impresora (Manual V8.5.0 pág. 64) para conocer
+        la configuración fiscal real de tasas:
+        - TypeTax1/2/3: '1' = Tasa Incluida (Base + IVA), '2' = Tasa Excluida (Base imponible)
+        - Tax1/2/3: Porcentaje programado (ej. 16.0, 8.0, 31.0)
+        """
+        raw, msg = self.query_cmd("S3", expected_timeout=2.0)
+        if not raw:
+            return None, msg
+
+        try:
+            parts = [p.strip() for p in raw.split("\n") if p.strip()]
+            if len(parts) < 3 or len(parts[0]) < 7:
+                return None, f"Trama S3 con formato inesperado ({len(parts)} partes)"
+
+            def parse_rate(val_str):
+                digits = "".join(ch for ch in val_str if ch.isdigit())
+                return float(digits) / 100.0 if digits else 0.0
+
+            type_t1 = parts[0][2]
+            tax1 = parse_rate(parts[0][3:7])
+            type_t2 = parts[1][0] if len(parts[1]) >= 1 else "2"
+            tax2 = parse_rate(parts[1][1:5]) if len(parts[1]) >= 5 else 8.0
+            type_t3 = parts[2][0] if len(parts[2]) >= 1 else "2"
+            tax3 = parse_rate(parts[2][1:5]) if len(parts[2]) >= 5 else 31.0
+
+            return {
+                "typeTax1": type_t1,
+                "tax1": tax1,
+                "typeTax2": type_t2,
+                "tax2": tax2,
+                "typeTax3": type_t3,
+                "tax3": tax3,
+            }, "OK"
+        except Exception as e:
+            return None, f"Error al parsear trama S3: {str(e)}"
+
+    @staticmethod
+    def _resolve_tax_mode_and_price(price_val, tax_pct, s3_data, is_credit_note=False):
+        """
+        Determina el comando de tasa según Manual V8.5.0 (pág. 33 y 36) y ajusta el
+        precio si la impresora tiene la tasa programada como Incluida ('1' en S3)
+        mientras el POS envía Base Imponible (sin IVA).
+        """
+        if tax_pct == 0:
+            return ("d0" if is_credit_note else " "), price_val
+        if tax_pct == 8:
+            cmd = "d2" if is_credit_note else '"'
+            tax_type = s3_data.get("typeTax2", "2") if s3_data else "2"
+        elif tax_pct > 25:
+            cmd = "d3" if is_credit_note else "#"
+            tax_type = s3_data.get("typeTax3", "2") if s3_data else "2"
+        else:
+            cmd = "d1" if is_credit_note else "!"
+            tax_type = s3_data.get("typeTax1", "2") if s3_data else "2"
+
+        adjusted_price = price_val * (1.0 + (tax_pct / 100.0)) if str(tax_type) == "1" else price_val
+        return cmd, adjusted_price
+
     def check_ready(self):
         """Envía ENQ para verificar presencia física y disponibilidad antes de emitir documentos"""
         st = self.read_status()
@@ -556,6 +616,11 @@ class HkaAclasDriver:
 
         # 2. Enviar Artículos / Ítems
         # Formato: [CMD][Precio: 10 chars][Cantidad: 8 chars][Descripción: hasta 20 chars]
+        has_taxed_items = any((float(it.get("taxPercentage") or 0) > 0) for it in items)
+        s3_data = None
+        if has_taxed_items:
+            s3_data, _ = self.get_s3_data()
+
         for it in items:
             raw_name = str(it.get("name", "Producto")).strip()
             name_clean = unicodedata.normalize('NFKD', raw_name).encode('ASCII', 'ignore').decode('ASCII')[:20]
@@ -567,21 +632,15 @@ class HkaAclasDriver:
             if not is_converted and rate > 1.0:
                 price_val = price_val * rate
 
-            price_cents = int(round(price_val * 100))
+            raw_tax = it.get("taxPercentage")
+            tax_pct = 0.0 if raw_tax is None else float(raw_tax)
+            tax_cmd, fiscal_price_val = self._resolve_tax_mode_and_price(price_val, tax_pct, s3_data, is_credit_note=False)
+
+            price_cents = int(round(fiscal_price_val * 100))
             price_str = f"{price_cents:010d}"
 
             qty_milli = int(round(qty_val * 1000))
             qty_str = f"{qty_milli:08d}"
-
-            tax_pct = float(it.get("taxPercentage", 16))
-            if tax_pct == 0:
-                tax_cmd = " "
-            elif tax_pct == 8:
-                tax_cmd = '"'
-            elif tax_pct > 25:
-                tax_cmd = "#"
-            else:
-                tax_cmd = "!"
 
             item_cmd = f"{tax_cmd}{price_str}{qty_str}{name_clean}"
             ok, msg = self.send_cmd(item_cmd, wait_sec=0.1)
@@ -753,6 +812,11 @@ class HkaAclasDriver:
                 self.send_cmd(f"i01MOTIVO: {reason_clean}", wait_sec=0.1)
 
         # 2. Enviar Ítems de Nota de Crédito (d0, d1, d2, d3)
+        has_taxed_items = any((float(it.get("taxPercentage") or 0) > 0) for it in items)
+        s3_data = None
+        if has_taxed_items:
+            s3_data, _ = self.get_s3_data()
+
         total_ves_acc = 0.0
         for it in items:
             raw_name = str(it.get("name", "Producto")).strip()
@@ -765,21 +829,15 @@ class HkaAclasDriver:
             if not is_converted and rate > 1.0:
                 price_val = price_val * rate
 
-            price_cents = int(round(price_val * 100))
+            raw_tax = it.get("taxPercentage")
+            tax_pct = 0.0 if raw_tax is None else float(raw_tax)
+            tax_cmd, fiscal_price_val = self._resolve_tax_mode_and_price(price_val, tax_pct, s3_data, is_credit_note=True)
+
+            price_cents = int(round(fiscal_price_val * 100))
             price_str = f"{price_cents:010d}"
 
             qty_milli = int(round(qty_val * 1000))
             qty_str = f"{qty_milli:08d}"
-
-            tax_pct = float(it.get("taxPercentage", 16))
-            if tax_pct == 0:
-                tax_cmd = "d0"
-            elif tax_pct == 8:
-                tax_cmd = "d2"
-            elif tax_pct > 25:
-                tax_cmd = "d3"
-            else:
-                tax_cmd = "d1"
 
             total_ves_acc += (price_val * qty_val) * (1.0 + (tax_pct / 100.0))
 

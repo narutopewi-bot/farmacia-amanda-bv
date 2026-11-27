@@ -132,14 +132,17 @@ export function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [settings, setSettings] = useState<Settings>({
     id: 1,
+    pharmacy_name: 'Expendio de Medicinas Amanda B&V C.A.',
+    rif: 'J-503951060',
+    sanitary_license: 'SICM: 50530',
     exchange_rate: 85.0,
     bank_name: 'Banco de Venezuela',
     bank_account_number: '0102-0192-83-0001928374',
     bank_phone: '0414-555-1234',
-    bank_id_number: 'J-40192841-0',
-    bank_holder: 'Farmacia FarmaSalud C.A.',
-    zelle_email: 'pagos@farmasalud.com',
-    zelle_holder: 'FarmaSalud Inc'
+    bank_id_number: 'J-503951060',
+    bank_holder: 'Amanda B&V C.A.',
+    zelle_email: 'pagos@amandabv.com',
+    zelle_holder: 'Amanda B&V C.A.'
   });
   const [loading, setLoading] = useState(true);
 

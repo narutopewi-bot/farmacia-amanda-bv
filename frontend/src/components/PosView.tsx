@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Product, Customer, Employee, Sale, Settings, SalePayment } from '../types';
 import { Caja } from './CashRegisterView';
+import { mapSaleItemsToFiscal } from '../utils/fiscal';
 
 interface PosViewProps {
   products: Product[];
@@ -238,12 +239,7 @@ export const PosView: React.FC<PosViewProps> = ({
             address: 'ARENALES, TORRES, LARA',
             phone: ''
           },
-          items: (voidedSale.items || []).map((it: any) => ({
-            name: it.product_name || 'MEDICAMENTO',
-            quantity: Number(it.quantity) || 1,
-            salePrice: Number(it.unit_price || 0) * effectiveRate,
-            taxPercentage: 0
-          })),
+          items: mapSaleItemsToFiscal(voidedSale.items || [], effectiveRate),
           total: Number(voidedSale.total || 0) * effectiveRate,
           exchangeRate: effectiveRate,
           isConvertedToVes: true,
@@ -1020,12 +1016,7 @@ export const PosView: React.FC<PosViewProps> = ({
             address: 'ARENALES, TORRES, LARA',
             phone: ''
           },
-          items: (fullSale.items || []).map((item: any) => ({
-            name: item.product_name || 'MEDICAMENTO',
-            quantity: Number(item.quantity) || 1,
-            salePrice: Number(item.unit_price || 0) * effectiveRate,
-            taxPercentage: 0
-          })),
+          items: mapSaleItemsToFiscal(fullSale.items || [], effectiveRate),
           total: Number(fullSale.total || 0) * effectiveRate,
           exchangeRate: effectiveRate,
           isConvertedToVes: true,

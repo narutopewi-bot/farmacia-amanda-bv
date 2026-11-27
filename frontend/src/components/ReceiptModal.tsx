@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Printer, X, CheckCircle2, FileText, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, CheckCircle2, FileText, Loader2 } from 'lucide-react';
 import { Sale, Settings } from '../types';
+import { mapSaleItemsToFiscal } from '../utils/fiscal';
 
 interface ReceiptModalProps {
   sale: Sale | null;
@@ -9,14 +10,12 @@ interface ReceiptModalProps {
   onClose: () => void;
 }
 
-export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, autoPrintMode, onClose }) => {
-  if (!sale) return null;
-
+export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, autoPrintMode: _autoPrintMode, onClose }) => {
   const [isFiscalPrinting, setIsFiscalPrinting] = useState(false);
   const [fiscalMsg, setFiscalMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [currentFiscalNumber, setCurrentFiscalNumber] = useState(sale.fiscal_invoice_number || '');
+  const [currentFiscalNumber, setCurrentFiscalNumber] = useState(sale?.fiscal_invoice_number || '');
 
-  const handleFiscalPrint = async () => {
+  const handleFiscalPrint = useCallback(async () => {
     if (!sale || !sale.id) return;
     setIsFiscalPrinting(true);
     setFiscalMsg(null);
@@ -36,12 +35,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
           address: 'ARENALES, TORRES, LARA',
           phone: ''
         },
-        items: (sale.items || []).map(item => ({
-          name: item.product_name || 'MEDICAMENTO',
-          quantity: Number(item.quantity) || 1,
-          salePrice: Number(item.unit_price || 0) * effectiveRate, // precio unitario en Bs
-          taxPercentage: 0 // En farmacia los medicamentos son Exentos
-        })),
+        items: mapSaleItemsToFiscal(sale.items || [], effectiveRate),
         total: Number(sale.total || 0) * effectiveRate,
         exchangeRate: effectiveRate,
         isConvertedToVes: true,
@@ -93,14 +87,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
     } finally {
       setIsFiscalPrinting(false);
     }
-  };
+  }, [sale, settings]);
 
-  // Disparo automático de impresión fiscal al abrir el modal si aún no tiene número fiscal
+  // Sincronizar estado y disparar impresión fiscal automática si el comprobante aún no tiene número fiscal
   useEffect(() => {
-    if (!currentFiscalNumber) {
+    if (!sale) {
+      setCurrentFiscalNumber('');
+      setFiscalMsg(null);
+      return;
+    }
+    const existingFiscal = sale.fiscal_invoice_number || '';
+    setCurrentFiscalNumber(existingFiscal);
+    setFiscalMsg(null);
+    if (!existingFiscal) {
       handleFiscalPrint();
     }
-  }, [sale?.id]);
+  }, [sale?.id, sale?.fiscal_invoice_number, handleFiscalPrint]);
+
+  if (!sale) return null;
 
   const rate = sale.exchange_rate || settings?.exchange_rate || 85.0;
   const totalBs = sale.total_bs || (sale.total * rate);
