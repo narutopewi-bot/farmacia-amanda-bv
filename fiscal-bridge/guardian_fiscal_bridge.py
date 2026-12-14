@@ -501,8 +501,8 @@ class FiscalHandler(BaseHTTPRequestHandler):
             last_inv = CONFIG.get("lastInvoiceNumber", "00016621")
             printer_serial = CONFIG.get("serialNumber", "ZZP0014899")
             if is_aclas and aclas_driver_available:
+                driver = get_aclas_driver()
                 try:
-                    driver = get_aclas_driver()
                     s1, _ = driver.get_s1_data()
                     if s1:
                         if s1.get("lastInvoiceNumber"):
@@ -513,6 +513,8 @@ class FiscalHandler(BaseHTTPRequestHandler):
                             CONFIG["serialNumber"] = printer_serial
                 except Exception:
                     pass
+                finally:
+                    driver.close()
 
             next_inv = f"{int(last_inv) + 1:08d}" if str(last_inv).isdigit() else "00016622"
 
