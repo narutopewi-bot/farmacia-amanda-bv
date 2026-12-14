@@ -28,7 +28,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ customers, onRefre
 
   // Form Pay Credit / Abono
   const [abonoAmount, setAbonoAmount] = useState('');
-  const [abonoMethod, setAbonoMethod] = useState<'CASH' | 'TRANSFER' | 'CARD'>('CASH');
+  const [abonoMethod, setAbonoMethod] = useState<string>('DIVISAS');
   const [abonoNotes, setAbonoNotes] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -421,12 +421,18 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ customers, onRefre
                     <label className="text-[10px] font-semibold text-slate-300 block mb-0.5">Método de Pago</label>
                     <select
                       value={abonoMethod}
-                      onChange={e => setAbonoMethod(e.target.value as any)}
+                      onChange={e => setAbonoMethod(e.target.value)}
                       className="w-full p-1.5 bg-slate-900 border border-slate-700 text-white rounded-lg font-medium"
                     >
-                      <option value="CASH">Efectivo (Entra a Caja)</option>
-                      <option value="TRANSFER">Transferencia / Pago Móvil</option>
-                      <option value="CARD">Tarjeta de Débito/Crédito</option>
+                      <option value="DIVISAS">14 · DIVISAS ($ USD)</option>
+                      <option value="EFECTIVO">01 · EFECTIVO (Bs.)</option>
+                      <option value="T_DEBITO">04 · T. DEBITO (Punto)</option>
+                      <option value="T_CREDITO">03 · T. CREDITO</option>
+                      <option value="BIOPAGO">06 · BIOPAGO</option>
+                      <option value="PAGO_MOVIL">07 · PAGO MOVIL</option>
+                      <option value="TRAN_BANCARIA">08 · TRAN. BANCARIA</option>
+                      <option value="ZELLE_USD">⚡ Zelle ($ USD)</option>
+                      <option value="CHEQUE">02 · CHEQUE</option>
                     </select>
                   </div>
                   <div className="flex items-end">

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { X, CheckCircle2, FileText, Loader2 } from 'lucide-react';
 import { Sale, Settings } from '../types';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
+import { getPaymentMethodDisplay, mapSalePaymentsToFiscal } from '../utils/fiscalPayments';
 
 interface ReceiptModalProps {
   sale: Sale | null;
@@ -39,17 +40,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
         total: Number(sale.total || 0) * effectiveRate,
         exchangeRate: effectiveRate,
         isConvertedToVes: true,
-        payments: (sale.payments && sale.payments.length > 0)
-          ? sale.payments.map((p: any) => ({
-              method: p.payment_method || 'EFECTIVO',
-              amount: p.currency === 'USD' ? Number(p.amount) * effectiveRate : Number(p.amount),
-              currency: 'VES'
-            }))
-          : [{
-              method: sale.payment_method || 'EFECTIVO',
-              amount: Number(sale.total || 0) * effectiveRate,
-              currency: 'VES'
-            }]
+        payments: mapSalePaymentsToFiscal(sale.payments, sale.payment_method, Number(sale.total || 0), effectiveRate)
       };
 
       const res = await fetch(`${LOCAL_BRIDGE}/api/fiscal/invoice`, {
@@ -251,17 +242,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
             <span className="font-bold text-slate-900 block mb-1">DETALLE DE FORMAS DE PAGO:</span>
             {sale.payments && sale.payments.length > 0 ? (
               sale.payments.map((p, i) => {
-                let name = 'Efectivo $';
-                if (p.payment_method === 'CASH_BS') name = 'Efectivo Bs';
-                if (p.payment_method === 'PAGO_MOVIL') name = 'Pago Móvil';
-                if (p.payment_method === 'CARD_BS') name = 'Punto / Tarjeta';
-                if (p.payment_method === 'ZELLE_USD') name = 'Zelle';
-                if (p.payment_method === 'TRANSFER_BS') name = 'Transferencia';
-                if (p.payment_method === 'CREDIT') name = 'Crédito';
+                const disp = getPaymentMethodDisplay(p.payment_method, p.currency);
 
                 return (
                   <div key={i} className="flex justify-between">
-                    <span>&bull; {name} {p.reference ? `(Ref: ${p.reference})` : ''}:</span>
+                    <span>&bull; {disp.label} {p.reference ? `(Ref: ${p.reference})` : ''}:</span>
                     <span className="font-bold">
                       {p.currency === 'BS' ? `Bs. ${Number(p.amount).toFixed(2)}` : `$${Number(p.amount).toFixed(2)}`}
                     </span>
@@ -271,7 +256,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
             ) : (
               <div className="flex justify-between">
                 <span>Forma de Pago:</span>
-                <span className="font-bold uppercase">{sale.payment_method}</span>
+                <span className="font-bold uppercase">{getPaymentMethodDisplay(sale.payment_method).label}</span>
               </div>
             )}
 

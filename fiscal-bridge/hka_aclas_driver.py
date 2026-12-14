@@ -377,9 +377,10 @@ class HkaAclasDriver:
     def get_s3_data(self):
         """
         Consulta el estado S3 de la impresora (Manual V8.5.0 pág. 64) para conocer
-        la configuración fiscal real de tasas:
+        la configuración fiscal real de tasas y flags (incluyendo Flag 50 IGTF):
         - TypeTax1/2/3: '1' = Tasa Incluida (Base + IVA), '2' = Tasa Excluida (Base imponible)
         - Tax1/2/3: Porcentaje programado (ej. 16.0, 8.0, 31.0)
+        - flag50: 0 = IGTF/Medios 20-24 bloqueados, 1 = IGTF/Medios 20-24 habilitados
         """
         raw, msg = self.query_cmd("S3", expected_timeout=2.0)
         if not raw:
@@ -401,6 +402,13 @@ class HkaAclasDriver:
             type_t3 = parts[2][0] if len(parts[2]) >= 1 else "2"
             tax3 = parse_rate(parts[2][1:5]) if len(parts[2]) >= 5 else 31.0
 
+            flag50 = 0
+            if len(parts) >= 4 and len(parts[-1]) >= 102:
+                flags_str = parts[-1]
+                f50_raw = flags_str[100:102]
+                if f50_raw.isdigit():
+                    flag50 = int(f50_raw)
+
             return {
                 "typeTax1": type_t1,
                 "tax1": tax1,
@@ -408,6 +416,7 @@ class HkaAclasDriver:
                 "tax2": tax2,
                 "typeTax3": type_t3,
                 "tax3": tax3,
+                "flag50": flag50,
             }, "OK"
         except Exception as e:
             return None, f"Error al parsear trama S3: {str(e)}"
@@ -533,46 +542,122 @@ class HkaAclasDriver:
         z_num = s1.get("dailyClosureCounter", "Z-OK") if s1 else "Z-OK"
         return True, f"Reporte Z (Cierre Diario) emitido con éxito. N° {z_num}"
 
-    @staticmethod
-    def get_payment_code(method_name, currency="VES"):
-        """
-        Mapea el nombre del método de pago de Guardian a la tabla física programada en la ACLAS PP9 Plus:
-        01: CASHEA
-        02: EFECTIVO BS
-        03: EFECTIVO $
-        04: PAGO MOVIL
-        05: PUNTO DE VENTA (Débito)
-        06: PUNTO DE VENTA
-        07: T. CREDITO
-        08: TRANSFERENCIA
-        """
-        m = (str(method_name) if method_name else "").upper()
-        c = (str(currency) if currency else "").upper()
+    # Tabla oficial de Medios de Pago programados en ACLAS PP9-PLUS (EXPENDIO DE MEDICINAS AMANDA B&V C.A.)
+    FISCAL_PAYMENT_TABLE = {
+        "01": "EFECTIVO",
+        "02": "CHEQUE",
+        "03": "T. CREDITO",
+        "04": "T. DEBITO",
+        "05": "CESTATICKET",
+        "06": "BIOPAGO",
+        "07": "PAGO MOVIL",
+        "08": "TRAN. BANCARIA",
+        "09": "ANTICIPO",
+        "10": "CREDITO",
+        "11": "NOTA DE CREDIT",
+        "12": "RETENCIONES",
+        "13": "VUELTO",
+        "14": "DIVISAS",
+        "15": "TARJETA 3",
+        "16": "TARJETA 4",
+        "17": "TARJETA 5",
+        "18": "TARJETA 6",
+        "19": "TICKET 1",
+        "20": "DIVISA 1(*)",
+        "21": "DIVISA 2(*)",
+        "22": "DIVISA 3(*)",
+        "23": "DIVISA 4(*)",
+        "24": "DIVISA 5(*)",
+    }
 
-        if "CASHEA" in m:
-            return "01"
-        if "USD" in c or "DIVISA" in m or "$" in m or "DLR" in m or "DOLAR" in m or "DOLARES" in m or "CASH_USD" in m:
+    @classmethod
+    def get_payment_code(cls, method_name, currency="VES", flag50=None):
+        """
+        Mapea el método de pago de Guardian exactamente a la tabla física programada
+        en la ACLAS PP9-PLUS v1.01 (Códigos 01 al 24).
+        Nota Manual V8.5.0 pág. 82: los códigos 20..24 requieren Flag 50 = 01 y cierre 199;
+        cuando Flag 50 = 00, las divisas usan el código 14 (DIVISAS).
+        """
+        raw = str(method_name or "").strip()
+        norm = unicodedata.normalize("NFKD", raw).encode("ASCII", "ignore").decode("ASCII").upper()
+        norm_clean = norm.replace("_", " ").replace("-", " ").replace(".", " ")
+        norm_compact = " ".join(norm_clean.split())
+        curr = str(currency or "").strip().upper()
+
+        # 1. Código numérico explícito ("01".."24" o "1".."24")
+        if norm_compact.isdigit():
+            num = int(norm_compact)
+            if 1 <= num <= 24:
+                return f"{num:02d}"
+
+        # 2. Divisas IGTF explícitas 20..24 (DIVISA 1..5)
+        for idx, code in ((1, "20"), (2, "21"), (3, "22"), (4, "23"), (5, "24")):
+            if f"DIVISA {idx}" in norm_compact or f"DIVISA{idx}" in norm_compact:
+                return code
+
+        # 3. Tarjetas adicionales 15..18 y Ticket 19
+        for idx, code in ((3, "15"), (4, "16"), (5, "17"), (6, "18")):
+            if f"TARJETA {idx}" in norm_compact or f"TARJETA{idx}" in norm_compact:
+                return code
+        if "TICKET 1" in norm_compact or "TICKET1" in norm_compact:
+            return "19"
+
+        # 4. Medios nominales exactos (01..14)
+        if "CHEQUE" in norm_compact:
+            return "02"
+        if "NOTA DE CREDIT" in norm_compact or "NOTA CREDITO" in norm_compact or "NOTA DE CREDITO" in norm_compact:
+            return "11"
+        if "T CREDITO" in norm_compact or "TARJETA CREDITO" in norm_compact or "TARJETA DE CREDITO" in norm_compact or "CREDIT CARD" in norm_compact:
             return "03"
-        if "MOVIL" in m or "PAGO MOVIL" in m or "PAGOMOVIL" in m:
+        if "T DEBITO" in norm_compact or "DEBITO" in norm_compact or "CARD BS" in norm_compact or "PUNTO" in norm_compact or "POS" == norm_compact or norm_compact in ("CARD", "TARJETA"):
             return "04"
-        if "PUNTO" in m or "DEBITO" in m or "TARJETA" in m or "POS" in m or "PUNTO DE VENTA" in m or "CARD_BS" in m:
+        if "CESTATICKET" in norm_compact or "CESTA TICKET" in norm_compact or "TICKET ALIMENTACION" in norm_compact:
             return "05"
-        if "CREDITO" in m or "T. CREDITO" in m or "T.CREDITO" in m:
+        if "BIOPAGO" in norm_compact or "BIO PAGO" in norm_compact:
+            return "06"
+        if "PAGO MOVIL" in norm_compact or "PAGOMOVIL" in norm_compact or "MOVIL" in norm_compact:
             return "07"
-        if "TRANSFERENCIA" in m or "TRANSF" in m:
+        if "TRAN BANCARIA" in norm_compact or "TRANSFER" in norm_compact or "TRANSF" in norm_compact:
             return "08"
-        # Predeterminado en Efectivo: 01 = EFECTIVO
+        if "ANTICIPO" in norm_compact:
+            return "09"
+        if "RETENCION" in norm_compact:
+            return "12"
+        if "VUELTO" in norm_compact or "CAMBIO" in norm_compact:
+            return "13"
+        if norm_compact in ("CREDITO", "CREDIT", "CREDIT USD") or "VENTA A CREDITO" in norm_compact:
+            return "10"
+
+        # 5. Divisas / Efectivo USD / Zelle -> 14: DIVISAS (operativo sin IGTF cuando F50=00)
+        if (
+            "DIVISAS" in norm_compact
+            or "DIVISA" in norm_compact
+            or "CASH USD" in norm_compact
+            or "EFECTIVO USD" in norm_compact
+            or "ZELLE" in norm_compact
+            or "$" in raw
+            or "DLR" in norm_compact
+            or "DOLAR" in norm_compact
+            or curr == "USD"
+        ):
+            return "14"
+
+        # 6. Efectivo moneda nacional (CASH_BS / CASH / EFECTIVO)
+        if "EFECTIVO" in norm_compact or "CASH" in norm_compact:
+            return "01"
+
         return "01"
 
     def print_invoice(self, payload):
         """
         Ejecuta el ciclo completo de facturación fiscal para ACLAS PP9 Plus:
-        1. Encabezado de cliente (iR*, iS*, i01)
-        2. Ítems de venta con tasa y formato exacto
-        3. Subtotal (3)
-        4. Pagos parciales o directos (mapeados a la tabla oficial de la impresora)
-        5. Cierre definitivo (199 / 102)
-        6. Consulta de número fiscal asignado vía S1
+        1. Consulta S3 (tasas de IVA e estado de Flag 50 / IGTF)
+        2. Validación previa de medios 20..24 vs Flag 50
+        3. Encabezado de cliente (iR*, iS*, i01)
+        4. Ítems de venta con tasa y formato exacto
+        5. Subtotal (3)
+        6. Pagos parciales o directos mapeados a la tabla oficial 01-24
+        7. Cierre definitivo (1XX o 2XX + 199) y lectura de correlativo vía S1
         """
         ok, msg = self.check_ready()
         if not ok:
@@ -589,6 +674,30 @@ class HkaAclasDriver:
         self.cancel_document()
         time.sleep(0.15)
 
+        # Consultar S3 para tasas (Incluido '1' vs Excluido '2') y Flag 50 (IGTF 20-24)
+        has_taxed_items = any((float(it.get("taxPercentage") or 0) > 0) for it in items)
+        has_foreign_or_igtf = any(
+            int(self.get_payment_code(p.get("fiscal_code") or p.get("code") or p.get("method"), p.get("currency", "VES"))) >= 20
+            for p in payments
+        )
+        s3_data = None
+        if has_taxed_items or has_foreign_or_igtf:
+            s3_data, _ = self.get_s3_data()
+
+        flag50 = s3_data.get("flag50", 0) if s3_data else None
+
+        # Pre-resolver códigos de pago y validar Flag 50 antes de imprimir papel
+        resolved_payments = []
+        for p in payments:
+            raw_method = p.get("fiscal_code") or p.get("code") or p.get("method")
+            code = self.get_payment_code(raw_method, p.get("currency", "VES"), flag50=flag50)
+            if int(code) >= 20 and s3_data is not None and flag50 == 0:
+                return {
+                    "success": False,
+                    "error": f"La impresora tiene Flag 50=00 (IGTF desactivado) y bloquea el medio {code} ({self.FISCAL_PAYMENT_TABLE.get(code)}). Use el medio '14: DIVISAS' o habilite Flag 50=01 en la impresora."
+                }
+            resolved_payments.append((p, code))
+
         # 1. Datos del Cliente
         c_rif = str(client.get("ci", "V00000000")).strip().replace(" ", "").replace("-", "").upper()
         if not c_rif:
@@ -597,7 +706,6 @@ class HkaAclasDriver:
             c_rif = "V" + c_rif
 
         c_name = str(client.get("name", "CLIENTE MOSTRADOR")).strip()
-        # Normalizar a ASCII limpio
         c_name = unicodedata.normalize('NFKD', c_name).encode('ASCII', 'ignore').decode('ASCII').upper()[:36]
 
         c_addr = str(client.get("address", "")).strip()
@@ -616,11 +724,6 @@ class HkaAclasDriver:
 
         # 2. Enviar Artículos / Ítems
         # Formato: [CMD][Precio: 10 chars][Cantidad: 8 chars][Descripción: hasta 20 chars]
-        has_taxed_items = any((float(it.get("taxPercentage") or 0) > 0) for it in items)
-        s3_data = None
-        if has_taxed_items:
-            s3_data, _ = self.get_s3_data()
-
         for it in items:
             raw_name = str(it.get("name", "Producto")).strip()
             name_clean = unicodedata.normalize('NFKD', raw_name).encode('ASCII', 'ignore').decode('ASCII')[:20]
@@ -654,57 +757,53 @@ class HkaAclasDriver:
             self.cancel_document()
             return {"success": False, "error": f"Error al emitir Subtotal: {msg}"}
 
-        # 4. Formas de Pago adaptadas a la tabla real de la impresora
-        if not payments or len(payments) == 0:
-            # Pago total contado por defecto: 01 = EFECTIVO
+        # 4. Formas de Pago adaptadas exactamente a la tabla 01-24 de la impresora
+        if not resolved_payments:
             ok, msg = self.send_cmd("101", wait_sec=0.3)
             if not ok:
-                ok, msg = self.send_cmd("102", wait_sec=0.3)
-            if not ok:
                 self.cancel_document()
-                return {"success": False, "error": f"Error en pago directo Efectivo: {msg}"}
-        elif len(payments) == 1:
-            # Un solo pago total: mapear al código correspondiente (101, 102, 103, 104, 105, etc.)
-            p0 = payments[0]
-            code = self.get_payment_code(p0.get("method"), p0.get("currency"))
+                return {"success": False, "error": f"Error en pago directo Efectivo (101): {msg}"}
+        elif len(resolved_payments) == 1:
+            p0, code = resolved_payments[0]
             ok, msg = self.send_cmd(f"1{code}", wait_sec=0.3)
             if not ok:
                 self.cancel_document()
-                return {"success": False, "error": f"Error en pago directo ({p0.get('method')} -> Medio {code}): {msg}"}
+                return {"success": False, "error": f"Error en pago directo ({p0.get('method')} -> Medio {code} {self.FISCAL_PAYMENT_TABLE.get(code, '')}): {msg}"}
+            # Manual V8.5.0 p. 38 y p. 82: Medios 20-24 (o Flag 50=01) requieren cierre 199 después de 1XX
+            if int(code) >= 20 or flag50 == 1:
+                st_after = self.read_status()
+                if not st_after.get("isIdle", False):
+                    ok_close, msg_close = self.send_cmd("199", wait_sec=0.5)
+                    if not ok_close:
+                        self.cancel_document()
+                        return {"success": False, "error": f"Error cerrando factura IGTF con comando 199: {msg_close}"}
         else:
-            # Pagos múltiples o mixtos (pagos parciales 2XX + cierre 199 o 102)
-            for p in payments:
+            last_code = "01"
+            for p, code in resolved_payments:
+                last_code = code
                 amt_val = float(p.get("amount", 0))
-                p_curr = p.get("currency", "VES")
-                code = self.get_payment_code(p.get("method"), p_curr)
+                p_curr = str(p.get("currency", "VES")).upper()
 
                 # Montos en protocolo HKA siempre en Bolívares (VES)
-                if p_curr == "USD" or "USD" in str(p.get("method", "")).upper() or code == "03":
-                    amt_ves = amt_val * rate if (not is_converted and rate > 1.0) else amt_val
+                if p_curr == "USD" or (not is_converted and rate > 1.0):
+                    amt_ves = amt_val * rate if rate > 1.0 else amt_val
                 else:
-                    amt_ves = amt_val if is_converted else (amt_val * rate if rate > 1.0 and p_curr != "VES" else amt_val)
+                    amt_ves = amt_val
 
                 amt_cents = int(round(amt_ves * 100))
                 amt_str = f"{amt_cents:012d}"
                 pay_cmd = f"2{code}{amt_str}"
                 ok, msg = self.send_cmd(pay_cmd, wait_sec=0.2)
                 if not ok:
-                    # Fallback intento con medio 01 (Efectivo)
-                    pay_cmd_fb = f"201{amt_str}"
-                    ok_fb, msg_fb = self.send_cmd(pay_cmd_fb, wait_sec=0.2)
-                    if not ok_fb:
-                        # Fallback a cierre directo en efectivo 101 / 102
-                        ok_close, _ = self.send_cmd("101", wait_sec=0.4)
-                        if not ok_close:
-                            self.send_cmd("102", wait_sec=0.4)
-                        break
+                    self.cancel_document()
+                    return {"success": False, "error": f"Error en pago parcial ({p.get('method')} -> Medio {code} {self.FISCAL_PAYMENT_TABLE.get(code, '')}): {msg}"}
 
-            # Verificar si el pago parcial completó o requiere cierre
+            # Si el monto aún requiere cierre definitivo (o Flag 50=01 / IGTF), ejecutar 199 o saldo con último medio
             st_after = self.read_status()
             if not st_after.get("isIdle", False):
                 ok, msg = self.send_cmd("199", wait_sec=0.5)
                 if not ok:
-                    ok, msg = self.send_cmd("102", wait_sec=0.5)  # Fallback a cierre efectivo Bs
+                    ok, msg = self.send_cmd(f"1{last_code}", wait_sec=0.5)
                 if not ok:
                     self.cancel_document()
                     return {"success": False, "error": f"Error cerrando factura fiscal: {msg}"}

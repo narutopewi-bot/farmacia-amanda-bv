@@ -8,6 +8,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, clearTestData } from './db.js';
 import { executeFiscalInvoice, executeReportX, executeReportZ, executeOpenDrawer, testFiscalPrinter, getAvailableComPorts, getFiscalBridgeStatus } from './fiscalService.js';
+import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod } from './fiscalPayments.js';
 
 import compression from 'compression';
 
@@ -178,6 +179,10 @@ app.put('/api/settings', (req, res) => {
 // =========================================================================
 // RUTAS DE CONTROL FISCAL SENIAT (THE FACTORY HKA / ACLAS PP9-PLUS)
 // =========================================================================
+app.get('/api/fiscal/payment-methods', (req, res) => {
+  res.json(FISCAL_PAYMENT_METHODS);
+});
+
 app.post('/api/fiscal/test', async (req, res) => {
   try {
     const result = await testFiscalPrinter();
@@ -1189,7 +1194,10 @@ app.post('/api/sales', async (req, res) => {
     // Generate sequential invoice number
     const invoiceNumber = generateNextInvoiceNumber();
 
-    const isCredit = (primaryPaymentMethod === 'CREDIT' || payments.some(p => p.payment_method === 'CREDIT')) ? 1 : 0;
+    const isCredit = (
+      classifyPaymentMethod(primaryPaymentMethod) === 'credito' ||
+      payments.some(p => classifyPaymentMethod(p.payment_method) === 'credito')
+    ) ? 1 : 0;
 
     // Insert sale record
     const saleRes = db.prepare(`
@@ -1216,7 +1224,7 @@ app.post('/api/sales', async (req, res) => {
           VALUES (?, ?, ?, ?, ?, ?, ?)
         `).run(saleId, p.payment_method, p.currency, Number(p.amount), Number(p.amount_usd), Number(p.amount_bs), p.reference || '');
 
-        if (p.payment_method === 'CREDIT' && customer_id) {
+        if (classifyPaymentMethod(p.payment_method) === 'credito' && customer_id) {
           db.prepare(`UPDATE customers SET current_debt = current_debt + ? WHERE id = ?`).run(Number(p.amount_usd), customer_id);
         }
       }
@@ -1469,7 +1477,7 @@ app.post('/api/customers/:id/pay-credit', (req, res) => {
     `).run(req.params.id, payAmount, payment_method, notes || 'Abono a cuenta corriente', employee_id || 1, cashRegId, amountBs);
 
     // If paid in cash, record in cash movements
-    if (payment_method === 'CASH' && cashRegId) {
+    if (isCashDrawerMethod(payment_method) && cashRegId) {
       db.prepare(`
         INSERT INTO cash_movements (cash_register_id, type, amount, reason, employee_id)
         VALUES (?, 'INCOME', ?, 'Abono a crédito de cliente', ?)
@@ -1959,46 +1967,40 @@ function calcularMetricasCaja(caja) {
     const payments = db.prepare('SELECT * FROM sale_payments WHERE sale_id = ?').all(s.id);
     if (payments && payments.length > 0) {
       for (const p of payments) {
-        const m = (p.payment_method || '').toUpperCase();
+        const bucket = classifyPaymentMethod(p.payment_method);
         const amtUsd = Number(p.amount_usd) || 0;
         const amtBs = Number(p.amount_bs) || (amtUsd * saleRate);
 
-        if (m.includes('CASH') || m === 'EFECTIVO') {
+        if (bucket === 'efectivo') {
           ventas_efectivo += amtUsd;
           ventas_efectivo_bs += amtBs;
-        } else if (m.includes('ZELLE')) {
+        } else if (bucket === 'zelle') {
           ventas_zelle += amtUsd;
-        } else if (m.includes('PAGO_MOVIL') || m.includes('TRANSFER') || m === 'PAGOMOVIL') {
+        } else if (bucket === 'pagomovil') {
           ventas_pagomovil += amtUsd;
           ventas_pagomovil_bs += amtBs;
-        } else if (m.includes('CARD') || m.includes('PUNTO') || m === 'PUNTO') {
+        } else if (bucket === 'punto') {
           ventas_punto += amtUsd;
           ventas_punto_bs += amtBs;
-        } else if (m.includes('CREDIT') || m === 'CREDITO') {
+        } else if (bucket === 'credito') {
           ventas_credito += amtUsd;
-        } else {
-          ventas_efectivo += amtUsd;
-          ventas_efectivo_bs += amtBs;
         }
       }
     } else {
-      const m = (s.payment_method || '').toUpperCase();
-      if (m.includes('CASH') || m === 'EFECTIVO') {
+      const bucket = s.is_credit ? 'credito' : classifyPaymentMethod(s.payment_method);
+      if (bucket === 'efectivo') {
         ventas_efectivo += saleTotUsd;
         ventas_efectivo_bs += saleTotBs;
-      } else if (m.includes('ZELLE')) {
+      } else if (bucket === 'zelle') {
         ventas_zelle += saleTotUsd;
-      } else if (m.includes('TRANSFER') || m.includes('PAGO_MOVIL') || m === 'PAGOMOVIL') {
+      } else if (bucket === 'pagomovil') {
         ventas_pagomovil += saleTotUsd;
         ventas_pagomovil_bs += saleTotBs;
-      } else if (m.includes('CARD') || m.includes('PUNTO') || m === 'PUNTO') {
+      } else if (bucket === 'punto') {
         ventas_punto += saleTotUsd;
         ventas_punto_bs += saleTotBs;
-      } else if (m.includes('CREDIT') || m === 'CREDITO' || s.is_credit) {
+      } else if (bucket === 'credito') {
         ventas_credito += saleTotUsd;
-      } else {
-        ventas_efectivo += saleTotUsd;
-        ventas_efectivo_bs += saleTotBs;
       }
     }
   }
@@ -2028,21 +2030,18 @@ function calcularMetricasCaja(caja) {
     total_abonos += amtUsd;
     total_abonos_bs += amtBs;
 
-    const m = (a.payment_method || '').toUpperCase();
-    if (m.includes('CASH') || m === 'EFECTIVO') {
+    const bucket = classifyPaymentMethod(a.payment_method);
+    if (bucket === 'efectivo') {
       abonos_efectivo += amtUsd;
       abonos_efectivo_bs += amtBs;
-    } else if (m.includes('ZELLE')) {
+    } else if (bucket === 'zelle') {
       abonos_zelle += amtUsd;
-    } else if (m.includes('PAGO_MOVIL') || m.includes('TRANSFER') || m === 'PAGOMOVIL') {
+    } else if (bucket === 'pagomovil') {
       abonos_pagomovil += amtUsd;
       abonos_pagomovil_bs += amtBs;
-    } else if (m.includes('CARD') || m.includes('PUNTO') || m === 'PUNTO') {
+    } else if (bucket === 'punto') {
       abonos_punto += amtUsd;
       abonos_punto_bs += amtBs;
-    } else {
-      abonos_efectivo += amtUsd;
-      abonos_efectivo_bs += amtBs;
     }
   }
 
@@ -2689,14 +2688,20 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
     let cleanPaymentMethod = 'PAGO_MOVIL';
     if (rawMethod.includes('PAGO_MOVIL') || rawMethod.includes('PAGOMOVIL')) {
       cleanPaymentMethod = 'PAGO_MOVIL';
-    } else if (rawMethod.includes('TRANSFER')) {
-      cleanPaymentMethod = 'TRANSFERENCIA';
+    } else if (rawMethod.includes('TRAN_BANCARIA') || rawMethod.includes('TRANSFER')) {
+      cleanPaymentMethod = 'TRAN_BANCARIA';
     } else if (rawMethod.includes('ZELLE')) {
-      cleanPaymentMethod = 'ZELLE';
+      cleanPaymentMethod = 'ZELLE_USD';
+    } else if (rawMethod.includes('DIVISA')) {
+      cleanPaymentMethod = 'DIVISAS';
     } else if (rawMethod.includes('EFECTIVO') || rawMethod.includes('CASH')) {
-      cleanPaymentMethod = 'EFECTIVO';
-    } else if (rawMethod.includes('CARD') || rawMethod.includes('PUNTO') || rawMethod.includes('TARJETA')) {
-      cleanPaymentMethod = 'PUNTO';
+      cleanPaymentMethod = (order.payment_currency || 'USD') === 'USD' ? 'DIVISAS' : 'EFECTIVO';
+    } else if (rawMethod.includes('BIOPAGO')) {
+      cleanPaymentMethod = 'BIOPAGO';
+    } else if (rawMethod.includes('T_CREDITO')) {
+      cleanPaymentMethod = 'T_CREDITO';
+    } else if (rawMethod.includes('CARD') || rawMethod.includes('PUNTO') || rawMethod.includes('DEBITO') || rawMethod.includes('TARJETA')) {
+      cleanPaymentMethod = 'T_DEBITO';
     } else {
       cleanPaymentMethod = rawMethod;
     }
@@ -2722,7 +2727,7 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
     const saleId = saleRes.lastInsertRowid;
 
     // 7. Insertar desglose de pago en sale_payments para cuadre multimoneda en caja
-    const paymentCurrency = order.payment_currency || (cleanPaymentMethod === 'ZELLE' ? 'USD' : 'BS');
+    const paymentCurrency = order.payment_currency || ((cleanPaymentMethod === 'ZELLE_USD' || cleanPaymentMethod === 'DIVISAS') ? 'USD' : 'BS');
     const paymentAmount = paymentCurrency === 'BS' ? totalBs : order.total;
     db.prepare(`
       INSERT INTO sale_payments (sale_id, payment_method, currency, amount, amount_usd, amount_bs, reference)
@@ -2734,7 +2739,7 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
     );
 
     // Si fue en efectivo, asentar movimiento en caja
-    if (cleanPaymentMethod === 'EFECTIVO') {
+    if (isCashDrawerMethod(cleanPaymentMethod)) {
       db.prepare(`
         INSERT INTO cash_movements (cash_register_id, type, amount, reason, employee_id)
         VALUES (?, 'INCOME', ?, ?, ?)
@@ -2960,13 +2965,14 @@ app.get('/api/dashboard/overview', (req, res) => {
         FROM cash_movements WHERE cash_register_id = ?
       `).get(openRegister.id);
 
+      const cashMethodPlaceholders = CASH_DRAWER_METHODS.map(() => '?').join(',');
       const cashSalesRow = db.prepare(`
         SELECT COALESCE(SUM(amount_usd), 0) as total_cash_sales
         FROM sale_payments sp
         JOIN sales s ON sp.sale_id = s.id
-        WHERE (sp.payment_method = 'CASH_USD' OR sp.payment_method = 'CASH_BS' OR sp.payment_method = 'CASH')
+        WHERE UPPER(sp.payment_method) IN (${cashMethodPlaceholders})
           AND s.cash_register_id = ?
-      `).get(openRegister.id);
+      `).get(...CASH_DRAWER_METHODS, openRegister.id);
 
       cashReconciliation.cashSales = cashSalesRow ? cashSalesRow.total_cash_sales : 0;
       cashReconciliation.incomes = movements.incomes;

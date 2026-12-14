@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
+import { resolveFiscalCode } from './fiscalPayments.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,6 +88,26 @@ export async function executeFiscalInvoice(sale, items, customer = {}) {
     if (bridgeStatus && bridgeStatus.online) {
       console.log(`[FISCAL HARDWARE] Agente fiscal detectado en ${FISCAL_BRIDGE_URL}. Transmitiendo a ACLAS PP9-PLUS...`);
 
+      const salePayments = sale.id
+        ? db.prepare('SELECT * FROM sale_payments WHERE sale_id = ?').all(sale.id)
+        : [];
+
+      const mappedPayments = (salePayments && salePayments.length > 0)
+        ? salePayments.map(p => ({
+            method: p.payment_method || 'EFECTIVO',
+            fiscal_code: resolveFiscalCode(p.payment_method, p.currency),
+            amount: p.currency === 'USD' ? Number(p.amount_bs || (Number(p.amount) * rate)) : Number(p.amount),
+            currency: 'VES'
+          }))
+        : [
+            {
+              method: sale.payment_method || 'EFECTIVO',
+              fiscal_code: resolveFiscalCode(sale.payment_method, 'BS'),
+              amount: totalBs,
+              currency: 'VES'
+            }
+          ];
+
       const payload = {
         receiptNumber: sale.id || sale.invoice_number,
         saleId: sale.id,
@@ -104,13 +125,8 @@ export async function executeFiscalInvoice(sale, items, customer = {}) {
         })),
         total: totalBs,
         exchangeRate: rate,
-        payments: [
-          {
-            method: sale.payment_method === 'PUNTO_DE_VENTA' ? 'PUNTO_DE_VENTA' :
-                    (sale.payment_method === 'PAGO_MOVIL' ? 'PAGO_MOVIL' : 'EFECTIVO'),
-            amount: totalBs
-          }
-        ]
+        isConvertedToVes: true,
+        payments: mappedPayments
       };
 
       const printRes = await fetch(`${FISCAL_BRIDGE_URL}/api/fiscal/invoice`, {

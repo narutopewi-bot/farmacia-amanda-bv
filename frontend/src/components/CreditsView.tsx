@@ -58,7 +58,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({ employees, onRefresh }
   const [statementData, setStatementData] = useState<any>(null);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [abonoAmount, setAbonoAmount] = useState('');
-  const [abonoMethod, setAbonoMethod] = useState<'CASH' | 'TRANSFER' | 'CARD'>('CASH');
+  const [abonoMethod, setAbonoMethod] = useState<string>('DIVISAS');
   const [abonoNotes, setAbonoNotes] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<number>(employees[0]?.id || 1);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -450,12 +450,19 @@ export const CreditsView: React.FC<CreditsViewProps> = ({ employees, onRefresh }
                     <label className="text-[10px] font-bold text-slate-300 block mb-0.5">Forma de Pago</label>
                     <select
                       value={abonoMethod}
-                      onChange={e => setAbonoMethod(e.target.value as any)}
+                      onChange={e => setAbonoMethod(e.target.value)}
                       className="w-full p-2 bg-slate-900 border border-slate-700 text-white rounded-lg font-semibold"
                     >
-                      <option value="CASH">💵 Efectivo (Caja)</option>
-                      <option value="TRANSFER">🏦 Transferencia / Pago Móvil</option>
-                      <option value="CARD">💳 Punto / Tarjeta</option>
+                      <option value="DIVISAS">14 · DIVISAS ($ USD)</option>
+                      <option value="EFECTIVO">01 · EFECTIVO (Bs.)</option>
+                      <option value="T_DEBITO">04 · T. DEBITO (Punto)</option>
+                      <option value="T_CREDITO">03 · T. CREDITO</option>
+                      <option value="BIOPAGO">06 · BIOPAGO</option>
+                      <option value="PAGO_MOVIL">07 · PAGO MOVIL</option>
+                      <option value="TRAN_BANCARIA">08 · TRAN. BANCARIA</option>
+                      <option value="ZELLE_USD">⚡ Zelle ($ USD)</option>
+                      <option value="CHEQUE">02 · CHEQUE</option>
+                      <option value="CESTATICKET">05 · CESTATICKET</option>
                     </select>
                   </div>
                   <div>

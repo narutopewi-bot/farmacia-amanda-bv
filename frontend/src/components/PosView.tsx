@@ -10,6 +10,22 @@ import {
 import { Product, Customer, Employee, Sale, Settings, SalePayment } from '../types';
 import { Caja } from './CashRegisterView';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
+import {
+  FISCAL_PAYMENT_METHODS,
+  FiscalPaymentMethodDef,
+  mapSalePaymentsToFiscal
+} from '../utils/fiscalPayments';
+
+interface ExtraFiscalPaymentLine {
+  code: string;
+  key: string;
+  label: string;
+  currency: 'BS' | 'USD';
+  allowCurrencyToggle?: boolean;
+  requiresFlag50?: boolean;
+  amount: string;
+  reference: string;
+}
 
 interface PosViewProps {
   products: Product[];
@@ -152,17 +168,25 @@ export const PosView: React.FC<PosViewProps> = ({
     }
   };
 
-  // Prolago Multi-currency cashier state
+  // Prolago Multi-currency cashier state (sincronizado con ACLAS PP9-PLUS 01..24)
   const [saleType, setSaleType] = useState<'CONTADO' | 'CREDITO'>('CONTADO');
-  const [payCashUsd, setPayCashUsd] = useState<string>('');
-  const [payPagoMovilBs, setPayPagoMovilBs] = useState<string>('');
-  const [refPagoMovil, setRefPagoMovil] = useState<string>('');
-  const [payCardBs, setPayCardBs] = useState<string>('');
+  const [payCashUsd, setPayCashUsd] = useState<string>('');          // 14: DIVISAS
+  const [payCashBs, setPayCashBs] = useState<string>('');            // 01: EFECTIVO (Bs)
+  const [payCardBs, setPayCardBs] = useState<string>('');            // 04: T. DEBITO
   const [refCard, setRefCard] = useState<string>('');
-  const [payCashBs, setPayCashBs] = useState<string>('');
-  const [payZelleUsd, setPayZelleUsd] = useState<string>('');
+  const [payTCreditoBs, setPayTCreditoBs] = useState<string>('');    // 03: T. CREDITO
+  const [refTCredito, setRefTCredito] = useState<string>('');
+  const [payBiopagoBs, setPayBiopagoBs] = useState<string>('');      // 06: BIOPAGO
+  const [refBiopago, setRefBiopago] = useState<string>('');
+  const [payPagoMovilBs, setPayPagoMovilBs] = useState<string>('');  // 07: PAGO MOVIL
+  const [refPagoMovil, setRefPagoMovil] = useState<string>('');
+  const [payTranBancariaBs, setPayTranBancariaBs] = useState<string>(''); // 08: TRAN. BANCARIA
+  const [refTranBancaria, setRefTranBancaria] = useState<string>('');
+  const [payZelleUsd, setPayZelleUsd] = useState<string>('');        // Zelle ($ USD -> 14 DIVISAS)
   const [refZelle, setRefZelle] = useState<string>('');
-  const [payCreditUsd, setPayCreditUsd] = useState<string>('');
+  const [payCreditUsd, setPayCreditUsd] = useState<string>('');      // 10: CREDITO
+  const [extraFiscalPayments, setExtraFiscalPayments] = useState<ExtraFiscalPaymentLine[]>([]);
+  const [showOtherFiscalMethods, setShowOtherFiscalMethods] = useState<boolean>(false);
   const [creditDays, setCreditDays] = useState<number>(15);
   const [changeCurrency, setChangeCurrency] = useState<'USD' | 'BS'>('USD');
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState<boolean>(false);
@@ -713,7 +737,7 @@ export const PosView: React.FC<PosViewProps> = ({
   const totalUsd = Math.max(0, subtotal + taxUsd - numDiscount);
   const totalBs = totalUsd * rate;
 
-  // Prolago Multi-currency real-time calculations
+  // Multi-currency real-time calculations (ACLAS PP9-PLUS 01..24)
   const numPayCashUsd = parseFloat(payCashUsd) || 0;
   const numPayZelleUsd = parseFloat(payZelleUsd) || 0;
   const numPayCreditUsd = parseFloat(payCreditUsd) || 0;
@@ -721,13 +745,38 @@ export const PosView: React.FC<PosViewProps> = ({
   const numPayPagoMovilBs = parseFloat(payPagoMovilBs) || 0;
   const eqPagoMovilUsd = numPayPagoMovilBs > 0 ? numPayPagoMovilBs / rate : 0;
 
+  const numPayTranBancariaBs = parseFloat(payTranBancariaBs) || 0;
+  const eqTranBancariaUsd = numPayTranBancariaBs > 0 ? numPayTranBancariaBs / rate : 0;
+
   const numPayCardBs = parseFloat(payCardBs) || 0;
   const eqCardUsd = numPayCardBs > 0 ? numPayCardBs / rate : 0;
+
+  const numPayTCreditoBs = parseFloat(payTCreditoBs) || 0;
+  const eqTCreditoUsd = numPayTCreditoBs > 0 ? numPayTCreditoBs / rate : 0;
+
+  const numPayBiopagoBs = parseFloat(payBiopagoBs) || 0;
+  const eqBiopagoUsd = numPayBiopagoBs > 0 ? numPayBiopagoBs / rate : 0;
 
   const numPayCashBs = parseFloat(payCashBs) || 0;
   const eqCashBsUsd = numPayCashBs > 0 ? numPayCashBs / rate : 0;
 
-  const totalPaidUsd = numPayCashUsd + numPayZelleUsd + numPayCreditUsd + eqPagoMovilUsd + eqCardUsd + eqCashBsUsd;
+  const extraPaymentsUsd = extraFiscalPayments.reduce((acc, item) => {
+    const val = parseFloat(item.amount) || 0;
+    if (val <= 0) return acc;
+    return acc + (item.currency === 'USD' ? val : val / rate);
+  }, 0);
+
+  const totalPaidUsd =
+    numPayCashUsd +
+    numPayZelleUsd +
+    numPayCreditUsd +
+    eqPagoMovilUsd +
+    eqTranBancariaUsd +
+    eqCardUsd +
+    eqTCreditoUsd +
+    eqBiopagoUsd +
+    eqCashBsUsd +
+    extraPaymentsUsd;
   const totalPaidBs = totalPaidUsd * rate;
 
   const diffUsd = totalUsd - totalPaidUsd;
@@ -793,49 +842,119 @@ export const PosView: React.FC<PosViewProps> = ({
     setCart(prev => prev.filter(item => item.product.id !== productId));
   };
 
-  const assignRemainingToMethod = (method: 'cashUsd' | 'zelleUsd' | 'pagoMovilBs' | 'cardBs' | 'cashBs' | 'creditUsd') => {
-    let othersUsd = 0;
-    if (method !== 'cashUsd') othersUsd += numPayCashUsd;
-    if (method !== 'zelleUsd') othersUsd += numPayZelleUsd;
-    if (method !== 'pagoMovilBs') othersUsd += eqPagoMovilUsd;
-    if (method !== 'cardBs') othersUsd += eqCardUsd;
-    if (method !== 'cashBs') othersUsd += eqCashBsUsd;
-    if (method !== 'creditUsd') othersUsd += numPayCreditUsd;
+  type PrimaryMethodSlot =
+    | 'cashUsd'
+    | 'zelleUsd'
+    | 'pagoMovilBs'
+    | 'tranBancariaBs'
+    | 'cardBs'
+    | 'tCreditoBs'
+    | 'biopagoBs'
+    | 'cashBs'
+    | 'creditUsd';
 
+  const getPrimaryOthersUsd = (exclude?: PrimaryMethodSlot, excludeExtraCode?: string) => {
+    let othersUsd = 0;
+    if (exclude !== 'cashUsd') othersUsd += numPayCashUsd;
+    if (exclude !== 'zelleUsd') othersUsd += numPayZelleUsd;
+    if (exclude !== 'pagoMovilBs') othersUsd += eqPagoMovilUsd;
+    if (exclude !== 'tranBancariaBs') othersUsd += eqTranBancariaUsd;
+    if (exclude !== 'cardBs') othersUsd += eqCardUsd;
+    if (exclude !== 'tCreditoBs') othersUsd += eqTCreditoUsd;
+    if (exclude !== 'biopagoBs') othersUsd += eqBiopagoUsd;
+    if (exclude !== 'cashBs') othersUsd += eqCashBsUsd;
+    if (exclude !== 'creditUsd') othersUsd += numPayCreditUsd;
+
+    for (const item of extraFiscalPayments) {
+      if (excludeExtraCode && item.code === excludeExtraCode) continue;
+      const val = parseFloat(item.amount) || 0;
+      if (val > 0) {
+        othersUsd += item.currency === 'USD' ? val : val / rate;
+      }
+    }
+    return othersUsd;
+  };
+
+  const assignRemainingToMethod = (method: PrimaryMethodSlot) => {
+    const othersUsd = getPrimaryOthersUsd(method);
     const remaining = Math.max(0, Math.round((totalUsd - othersUsd) * 100) / 100);
     const remainingInBs = Math.max(0, Math.round((remaining * rate) * 100) / 100);
 
     if (method === 'cashUsd') setPayCashUsd(remaining > 0 ? remaining.toFixed(2) : '');
     else if (method === 'zelleUsd') setPayZelleUsd(remaining > 0 ? remaining.toFixed(2) : '');
     else if (method === 'pagoMovilBs') setPayPagoMovilBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
+    else if (method === 'tranBancariaBs') setPayTranBancariaBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
     else if (method === 'cardBs') setPayCardBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
+    else if (method === 'tCreditoBs') setPayTCreditoBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
+    else if (method === 'biopagoBs') setPayBiopagoBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
     else if (method === 'cashBs') setPayCashBs(remainingInBs > 0 ? remainingInBs.toFixed(2) : '');
     else if (method === 'creditUsd') setPayCreditUsd(remaining > 0 ? remaining.toFixed(2) : '');
   };
 
-  const assignAllToCredit = () => {
+  const assignRemainingToExtraMethod = (code: string) => {
+    const target = extraFiscalPayments.find(e => e.code === code);
+    if (!target) return;
+    const othersUsd = getPrimaryOthersUsd(undefined, code);
+    const remainingUsdVal = Math.max(0, Math.round((totalUsd - othersUsd) * 100) / 100);
+    const remainingNative = target.currency === 'USD'
+      ? remainingUsdVal
+      : Math.max(0, Math.round((remainingUsdVal * rate) * 100) / 100);
+    setExtraFiscalPayments(prev =>
+      prev.map(e => (e.code === code ? { ...e, amount: remainingNative > 0 ? remainingNative.toFixed(2) : '' } : e))
+    );
+  };
+
+  const toggleAddExtraFiscalMethod = (def: FiscalPaymentMethodDef) => {
+    setExtraFiscalPayments(prev => {
+      if (prev.some(p => p.code === def.code)) return prev;
+      return [
+        ...prev,
+        {
+          code: def.code,
+          key: def.key,
+          label: def.label,
+          currency: def.defaultCurrency,
+          allowCurrencyToggle: def.allowCurrencyToggle,
+          requiresFlag50: def.requiresFlag50,
+          amount: '',
+          reference: ''
+        }
+      ];
+    });
+  };
+
+  const removeExtraFiscalMethod = (code: string) => {
+    setExtraFiscalPayments(prev => prev.filter(p => p.code !== code));
+  };
+
+  const resetAllPaymentInputs = () => {
     setPayCashUsd('');
     setPayZelleUsd('');
+    setRefZelle('');
     setPayPagoMovilBs('');
     setRefPagoMovil('');
+    setPayTranBancariaBs('');
+    setRefTranBancaria('');
     setPayCardBs('');
     setRefCard('');
+    setPayTCreditoBs('');
+    setRefTCredito('');
+    setPayBiopagoBs('');
+    setRefBiopago('');
     setPayCashBs('');
-    setRefZelle('');
+    setPayCreditUsd('');
+    setExtraFiscalPayments([]);
+    setShowOtherFiscalMethods(false);
+  };
+
+  const assignAllToCredit = () => {
+    resetAllPaymentInputs();
     setPayCreditUsd(totalUsd.toFixed(2));
   };
 
   const clearCart = () => {
     setCart([]);
-    setPayCashUsd('');
-    setPayPagoMovilBs('');
-    setRefPagoMovil('');
-    setPayCardBs('');
-    setRefCard('');
-    setPayCashBs('');
-    setPayZelleUsd('');
-    setRefZelle('');
-    setPayCreditUsd('');
+    resetAllPaymentInputs();
     setDiscount('0');
     setErrorMsg('');
     setIsPaymentModalOpen(false);
@@ -860,15 +979,8 @@ export const PosView: React.FC<PosViewProps> = ({
       }
       assignAllToCredit();
     } else {
+      resetAllPaymentInputs();
       setPayCashUsd(totalUsd.toFixed(2));
-      setPayZelleUsd('');
-      setPayPagoMovilBs('');
-      setRefPagoMovil('');
-      setPayCardBs('');
-      setRefCard('');
-      setPayCashBs('');
-      setPayCreditUsd('');
-      setRefZelle('');
     }
     setErrorMsg('');
     setIsPaymentModalOpen(true);
@@ -901,7 +1013,7 @@ export const PosView: React.FC<PosViewProps> = ({
     const paymentsToSave: SalePayment[] = [];
     if (numPayCashUsd > 0) {
       paymentsToSave.push({
-        payment_method: 'CASH_USD',
+        payment_method: 'DIVISAS',
         currency: 'USD',
         amount: numPayCashUsd,
         amount_usd: numPayCashUsd,
@@ -909,14 +1021,44 @@ export const PosView: React.FC<PosViewProps> = ({
         reference: ''
       });
     }
-    if (numPayZelleUsd > 0) {
+    if (numPayCashBs > 0) {
       paymentsToSave.push({
-        payment_method: 'ZELLE_USD',
-        currency: 'USD',
-        amount: numPayZelleUsd,
-        amount_usd: numPayZelleUsd,
-        amount_bs: numPayZelleUsd * rate,
-        reference: refZelle
+        payment_method: 'EFECTIVO',
+        currency: 'BS',
+        amount: numPayCashBs,
+        amount_usd: eqCashBsUsd,
+        amount_bs: numPayCashBs,
+        reference: ''
+      });
+    }
+    if (numPayCardBs > 0) {
+      paymentsToSave.push({
+        payment_method: 'T_DEBITO',
+        currency: 'BS',
+        amount: numPayCardBs,
+        amount_usd: eqCardUsd,
+        amount_bs: numPayCardBs,
+        reference: refCard
+      });
+    }
+    if (numPayTCreditoBs > 0) {
+      paymentsToSave.push({
+        payment_method: 'T_CREDITO',
+        currency: 'BS',
+        amount: numPayTCreditoBs,
+        amount_usd: eqTCreditoUsd,
+        amount_bs: numPayTCreditoBs,
+        reference: refTCredito
+      });
+    }
+    if (numPayBiopagoBs > 0) {
+      paymentsToSave.push({
+        payment_method: 'BIOPAGO',
+        currency: 'BS',
+        amount: numPayBiopagoBs,
+        amount_usd: eqBiopagoUsd,
+        amount_bs: numPayBiopagoBs,
+        reference: refBiopago
       });
     }
     if (numPayPagoMovilBs > 0) {
@@ -929,34 +1071,46 @@ export const PosView: React.FC<PosViewProps> = ({
         reference: refPagoMovil
       });
     }
-    if (numPayCardBs > 0) {
+    if (numPayTranBancariaBs > 0) {
       paymentsToSave.push({
-        payment_method: 'CARD_BS',
+        payment_method: 'TRAN_BANCARIA',
         currency: 'BS',
-        amount: numPayCardBs,
-        amount_usd: eqCardUsd,
-        amount_bs: numPayCardBs,
-        reference: refCard
+        amount: numPayTranBancariaBs,
+        amount_usd: eqTranBancariaUsd,
+        amount_bs: numPayTranBancariaBs,
+        reference: refTranBancaria
       });
     }
-    if (numPayCashBs > 0) {
+    if (numPayZelleUsd > 0) {
       paymentsToSave.push({
-        payment_method: 'CASH_BS',
-        currency: 'BS',
-        amount: numPayCashBs,
-        amount_usd: eqCashBsUsd,
-        amount_bs: numPayCashBs,
-        reference: ''
+        payment_method: 'ZELLE_USD',
+        currency: 'USD',
+        amount: numPayZelleUsd,
+        amount_usd: numPayZelleUsd,
+        amount_bs: numPayZelleUsd * rate,
+        reference: refZelle
       });
     }
     if (numPayCreditUsd > 0) {
       paymentsToSave.push({
-        payment_method: 'CREDIT',
+        payment_method: 'CREDITO',
         currency: 'USD',
         amount: numPayCreditUsd,
         amount_usd: numPayCreditUsd,
         amount_bs: numPayCreditUsd * rate,
         reference: `Plazo: ${creditDays} días`
+      });
+    }
+    for (const extra of extraFiscalPayments) {
+      const val = parseFloat(extra.amount) || 0;
+      if (val <= 0) continue;
+      paymentsToSave.push({
+        payment_method: extra.key,
+        currency: extra.currency,
+        amount: val,
+        amount_usd: extra.currency === 'USD' ? val : val / rate,
+        amount_bs: extra.currency === 'USD' ? val * rate : val,
+        reference: extra.reference || ''
       });
     }
 
@@ -974,7 +1128,7 @@ export const PosView: React.FC<PosViewProps> = ({
         customer_id: selectedCustomerId,
         employee_id: selectedEmployeeId,
         sale_type: isCredit ? 'CREDIT' : 'CONTADO',
-        payment_method: paymentsToSave.length === 1 ? paymentsToSave[0].payment_method : (isCredit ? 'CREDIT' : 'MIXED'),
+        payment_method: paymentsToSave.length === 1 ? paymentsToSave[0].payment_method : (isCredit ? 'CREDITO' : 'MIXED'),
         discount: numDiscount,
         tax: Number(taxUsd.toFixed(2)),
         exchange_rate: rate,
@@ -1020,11 +1174,7 @@ export const PosView: React.FC<PosViewProps> = ({
           total: Number(fullSale.total || 0) * effectiveRate,
           exchangeRate: effectiveRate,
           isConvertedToVes: true,
-          payments: paymentsToSave.map((p: any) => ({
-            method: p.payment_method || 'EFECTIVO',
-            amount: p.currency === 'USD' ? Number(p.amount) * effectiveRate : Number(p.amount),
-            currency: 'VES'
-          }))
+          payments: mapSalePaymentsToFiscal(paymentsToSave, payload.payment_method, Number(fullSale.total || 0), effectiveRate)
         };
 
         const fiscalRes = await fetch(`${LOCAL_BRIDGE}/api/fiscal/invoice`, {
@@ -1929,22 +2079,22 @@ export const PosView: React.FC<PosViewProps> = ({
               </div>
             )}
 
-            {/* LISTA DE FORMAS DE PAGO CON CONVERSIÓN BIDIRECCIONAL INTELIGENTE */}
-            <div className="space-y-2.5 text-xs max-h-[44vh] overflow-y-auto pr-1">
+            {/* LISTA DE FORMAS DE PAGO SINCRONIZADAS CON IMPRESORA FISCAL ACLAS PP9-PLUS (01–24) */}
+            <div className="space-y-2.5 text-xs max-h-[46vh] overflow-y-auto pr-1">
 
-              {/* 1. EFECTIVO DÓLARES ($) */}
+              {/* 14. DIVISAS ($ USD) */}
               <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="font-bold text-white flex items-center gap-1.5">
-                    <span className="text-emerald-400 font-bold">💵</span>
-                    Efectivo Dólares Físicos ($ USD)
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">14</span>
+                    <span>DIVISAS ($ USD Efectivo)</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => assignRemainingToMethod('cashUsd')}
                     className="text-[10px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
                   >
-                    Pagar restante con este método
+                    Pagar restante en $
                   </button>
                 </div>
                 <div className="relative">
@@ -1960,104 +2110,12 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
               </div>
 
-              {/* 2. PAGO MÓVIL / TRANSFERENCIA (BOLÍVARES) */}
-              <div className="p-3 bg-blue-950/20 hover:bg-blue-950/30 rounded-2xl border border-blue-900/40 transition space-y-2">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold text-blue-300 flex items-center gap-1.5">
-                    <span>📱</span>
-                    Pago Móvil / Transferencia (en Bolívares Bs.)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => assignRemainingToMethod('pagoMovilBs')}
-                    className="text-[10px] bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
-                  >
-                    Pagar restante en Bs.
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-8 relative">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={payPagoMovilBs}
-                      onChange={e => setPayPagoMovilBs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-blue-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-blue-900/40">
-                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
-                    <span className="font-mono font-black text-blue-400 text-xs">${eqPagoMovilUsd.toFixed(2)} USD</span>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-blue-300 uppercase tracking-wider mb-0.5">
-                    # Referencia Pago Móvil / Transferencia
-                  </label>
-                  <input
-                    type="text"
-                    value={refPagoMovil}
-                    onChange={e => setRefPagoMovil(e.target.value)}
-                    placeholder="Ej: 481920 (Referencia bancaria...)"
-                    className="w-full px-3 py-1.5 bg-[#0f172a] border border-blue-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* 3. PUNTO DE VENTA (BOLÍVARES) */}
-              <div className="p-3 bg-amber-950/20 hover:bg-amber-950/30 rounded-2xl border border-amber-900/40 transition space-y-2">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold text-amber-300 flex items-center gap-1.5">
-                    <span>💳</span>
-                    Punto de Venta / Tarjeta Débito (en Bolívares Bs.)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => assignRemainingToMethod('cardBs')}
-                    className="text-[10px] bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
-                  >
-                    Pagar restante en Bs.
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-8 relative">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={payCardBs}
-                      onChange={e => setPayCardBs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-amber-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-amber-900/40">
-                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
-                    <span className="font-mono font-black text-amber-400 text-xs">${eqCardUsd.toFixed(2)} USD</span>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-amber-300 uppercase tracking-wider mb-0.5">
-                    # Lote / Aprobación de Punto (Opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={refCard}
-                    onChange={e => setRefCard(e.target.value)}
-                    placeholder="Ej: 009214"
-                    className="w-full px-3 py-1.5 bg-[#0f172a] border border-amber-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* 4. EFECTIVO EN BOLÍVARES (BS. VES) */}
+              {/* 01. EFECTIVO (Bs. VES) */}
               <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-white flex items-center gap-1.5">
-                    <span>💵</span>
-                    Efectivo en Bolívares Físicos (Bs. VES)
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/40">01</span>
+                    <span>EFECTIVO (Bolívares Bs.)</span>
                   </span>
                   <button
                     type="button"
@@ -2086,19 +2144,224 @@ export const PosView: React.FC<PosViewProps> = ({
                 </div>
               </div>
 
-              {/* 5. ZELLE ($ USD) */}
+              {/* 04. T. DEBITO (Bs. VES) */}
+              <div className="p-3 bg-amber-950/20 hover:bg-amber-950/30 rounded-2xl border border-amber-900/40 transition space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40">04</span>
+                    <span>T. DEBITO (Punto de Venta Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('cardBs')}
+                    className="text-[10px] bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payCardBs}
+                      onChange={e => setPayCardBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-amber-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-amber-900/40">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-amber-400 text-xs">${eqCardUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={refCard}
+                  onChange={e => setRefCard(e.target.value)}
+                  placeholder="# Lote / Aprobación Débito (Opcional)..."
+                  className="w-full px-3 py-1.5 bg-[#0f172a] border border-amber-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {/* 03. T. CREDITO (Bs. VES) */}
+              <div className="p-3 bg-indigo-950/20 hover:bg-indigo-950/30 rounded-2xl border border-indigo-900/40 transition space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-indigo-300 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-500/40">03</span>
+                    <span>T. CREDITO (Tarjeta de Crédito Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('tCreditoBs')}
+                    className="text-[10px] bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payTCreditoBs}
+                      onChange={e => setPayTCreditoBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-indigo-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-indigo-900/40">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-indigo-400 text-xs">${eqTCreditoUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={refTCredito}
+                  onChange={e => setRefTCredito(e.target.value)}
+                  placeholder="# Lote / Aprobación Crédito (Opcional)..."
+                  className="w-full px-3 py-1.5 bg-[#0f172a] border border-indigo-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              {/* 06. BIOPAGO (Bs. VES) */}
+              <div className="p-3 bg-cyan-950/20 hover:bg-cyan-950/30 rounded-2xl border border-cyan-900/40 transition space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-cyan-300 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-500/40">06</span>
+                    <span>BIOPAGO (Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('biopagoBs')}
+                    className="text-[10px] bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payBiopagoBs}
+                      onChange={e => setPayBiopagoBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-cyan-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-cyan-900/40">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-cyan-400 text-xs">${eqBiopagoUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={refBiopago}
+                  onChange={e => setRefBiopago(e.target.value)}
+                  placeholder="# Recibo / Aprobación Biopago (Opcional)..."
+                  className="w-full px-3 py-1.5 bg-[#0f172a] border border-cyan-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-cyan-500 focus:outline-none"
+                />
+              </div>
+
+              {/* 07. PAGO MOVIL (Bs. VES) */}
+              <div className="p-3 bg-blue-950/20 hover:bg-blue-950/30 rounded-2xl border border-blue-900/40 transition space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-blue-300 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-200 border border-blue-500/40">07</span>
+                    <span>PAGO MOVIL (Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('pagoMovilBs')}
+                    className="text-[10px] bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payPagoMovilBs}
+                      onChange={e => setPayPagoMovilBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-blue-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-blue-900/40">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-blue-400 text-xs">${eqPagoMovilUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={refPagoMovil}
+                  onChange={e => setRefPagoMovil(e.target.value)}
+                  placeholder="# Referencia Pago Móvil (Opcional)..."
+                  className="w-full px-3 py-1.5 bg-[#0f172a] border border-blue-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {/* 08. TRAN. BANCARIA (Bs. VES) */}
+              <div className="p-3 bg-sky-950/20 hover:bg-sky-950/30 rounded-2xl border border-sky-900/40 transition space-y-2">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-bold text-sky-300 flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-500/40">08</span>
+                    <span>TRAN. BANCARIA (Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('tranBancariaBs')}
+                    className="text-[10px] bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payTranBancariaBs}
+                      onChange={e => setPayTranBancariaBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-sky-800/60 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-sky-900/40">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-sky-400 text-xs">${eqTranBancariaUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={refTranBancaria}
+                  onChange={e => setRefTranBancaria(e.target.value)}
+                  placeholder="# Referencia Transferencia Bancaria (Opcional)..."
+                  className="w-full px-3 py-1.5 bg-[#0f172a] border border-sky-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                />
+              </div>
+
+              {/* ZELLE ($ USD -> Fiscal 14 DIVISAS) */}
               <div className="p-3 bg-purple-950/20 hover:bg-purple-950/30 rounded-2xl border border-purple-900/40 transition space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-purple-300 flex items-center gap-1.5">
-                    <span>⚡</span>
-                    Zelle ($ USD)
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-500/40">14</span>
+                    <span>Zelle ($ USD &rarr; Fiscal DIVISAS)</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => assignRemainingToMethod('zelleUsd')}
                     className="text-[10px] bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
                   >
-                    Pagar restante con este método
+                    Pagar restante en $
                   </button>
                 </div>
                 <div className="relative">
@@ -2121,13 +2384,13 @@ export const PosView: React.FC<PosViewProps> = ({
                 />
               </div>
 
-              {/* 6. CRÉDITO ($ USD) */}
+              {/* 10. CREDITO ($ USD) */}
               {(saleType === 'CREDITO' || (selectedCustomer && selectedCustomer.id !== 1)) && (
                 <div className="p-3 bg-rose-950/20 hover:bg-rose-950/30 rounded-2xl border border-rose-900/40 transition space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-rose-300 flex items-center gap-1.5">
-                      <span>👤</span>
-                      Monto que queda a Crédito ($ USD)
+                      <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/40">10</span>
+                      <span>CREDITO ($ USD)</span>
                     </span>
                     <button
                       type="button"
@@ -2150,6 +2413,131 @@ export const PosView: React.FC<PosViewProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* FILAS DINÁMICAS DE OTROS MÉTODOS FISCALES AGREGADOS */}
+              {extraFiscalPayments.map(extra => {
+                const numVal = parseFloat(extra.amount) || 0;
+                const eqUsdVal = extra.currency === 'USD' ? numVal : numVal / rate;
+                return (
+                  <div key={extra.code} className="p-3 bg-slate-900/80 rounded-2xl border border-slate-700 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300">{extra.code}</span>
+                        <span>{extra.label.replace(`${extra.code} · `, '')}</span>
+                        {extra.requiresFlag50 && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                            Flag 50=01 / IGTF 3%
+                          </span>
+                        )}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {extra.allowCurrencyToggle && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExtraFiscalPayments(prev =>
+                                prev.map(p => (p.code === extra.code ? { ...p, currency: p.currency === 'USD' ? 'BS' : 'USD', amount: '' } : p))
+                              )
+                            }
+                            className="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 px-2 py-0.5 rounded-lg font-bold cursor-pointer"
+                          >
+                            {extra.currency === 'USD' ? '$ USD' : 'Bs. VES'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => assignRemainingToExtraMethod(extra.code)}
+                          className="text-[10px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-lg font-bold cursor-pointer"
+                        >
+                          Restante
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeExtraFiscalMethod(extra.code)}
+                          className="text-slate-400 hover:text-rose-400 p-0.5 cursor-pointer"
+                          title="Quitar método"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <div className="sm:col-span-8 relative">
+                        <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">
+                          {extra.currency === 'USD' ? '$' : 'Bs.'}
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={extra.amount}
+                          onChange={e =>
+                            setExtraFiscalPayments(prev =>
+                              prev.map(p => (p.code === extra.code ? { ...p, amount: e.target.value } : p))
+                            )
+                          }
+                          placeholder="0.00"
+                          className="w-full pl-10 pr-3 py-2 bg-[#0f172a] border border-slate-700 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                        />
+                      </div>
+                      <div className="sm:col-span-4 text-right bg-[#0f172a] p-2 rounded-xl border border-slate-800">
+                        <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                        <span className="font-mono font-black text-emerald-400 text-xs">${eqUsdVal.toFixed(2)} USD</span>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={extra.reference}
+                      onChange={e =>
+                        setExtraFiscalPayments(prev =>
+                          prev.map(p => (p.code === extra.code ? { ...p, reference: e.target.value } : p))
+                        )
+                      }
+                      placeholder="# Referencia / Comprobante (Opcional)..."
+                      className="w-full px-3 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                );
+              })}
+
+              {/* SELECTOR PARA AGREGAR CUALQUIERA DE LOS OTROS MÉTODOS 02..24 DE LA IMPRESORA */}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowOtherFiscalMethods(v => !v)}
+                  className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-dashed border-slate-700 rounded-xl text-[11px] font-bold text-slate-300 flex items-center justify-between cursor-pointer transition"
+                >
+                  <span>➕ Otros métodos de la impresora fiscal (02 Cheque, 05 Cestaticket, 09–13, 15–24...)</span>
+                  <ChevronDown className={`w-4 h-4 transition-transform ${showOtherFiscalMethods ? 'rotate-180' : ''}`} />
+                </button>
+
+                {showOtherFiscalMethods && (
+                  <div className="mt-2 p-2.5 bg-[#0b1120] border border-slate-800 rounded-2xl flex flex-wrap gap-1.5">
+                    {FISCAL_PAYMENT_METHODS.filter(m => !m.isPrimary).map(def => {
+                      const alreadyAdded = extraFiscalPayments.some(e => e.code === def.code);
+                      return (
+                        <button
+                          key={def.code}
+                          type="button"
+                          disabled={alreadyAdded}
+                          onClick={() => toggleAddExtraFiscalMethod(def)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                            alreadyAdded
+                              ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-400 opacity-60 cursor-default'
+                              : def.requiresFlag50
+                              ? 'bg-amber-950/30 hover:bg-amber-900/40 border-amber-800/60 text-amber-200'
+                              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                          }`}
+                          title={def.requiresFlag50 ? 'Divisa IGTF 3% (requiere Flag 50 = 01 en la impresora)' : def.printerLabel}
+                        >
+                          {def.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
             </div>
 

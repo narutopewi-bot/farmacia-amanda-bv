@@ -44,6 +44,7 @@ import {
   X
 } from 'lucide-react';
 import { Settings, Employee, Category } from '../types';
+import { FISCAL_PAYMENT_METHODS } from '../utils/fiscalPayments';
 
 interface SettingsViewProps {
   settings: Settings;
@@ -1732,6 +1733,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+          </div>
+
+          {/* Tabla Oficial de 24 Métodos de Pago Programados en ACLAS PP9-PLUS */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h5 className="font-extrabold text-sm text-white">
+                  Medios de Pago Integrados con Impresora Fiscal (ACLAS PP9-PLUS v1.01)
+                </h5>
+                <p className="text-[11px] text-slate-400">
+                  Tabla exacta 01–24 configurada en el equipo fiscal. Los códigos 20–24 aplican IGTF 3% y requieren Flag 50 = 01; con Flag 50 = 00 las divisas se emiten por el código 14 (DIVISAS).
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold self-start">
+                24 MEDIOS SINCRONIZADOS
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+              {FISCAL_PAYMENT_METHODS.map(m => (
+                <div
+                  key={m.code}
+                  className={`p-2 rounded-xl border text-[11px] font-mono flex items-center justify-between gap-1 ${
+                    m.requiresFlag50
+                      ? 'bg-amber-950/20 border-amber-800/50 text-amber-200'
+                      : 'bg-slate-950 border-slate-800 text-slate-200'
+                  }`}
+                >
+                  <span className="font-black text-emerald-400">{m.code}:</span>
+                  <span className="truncate font-bold">{m.printerLabel}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Información Legal y Transmisión SENIAT */}

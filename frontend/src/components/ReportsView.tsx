@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Settings } from '../types';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
+import { getPaymentMethodDisplay } from '../utils/fiscalPayments';
 import { InventoryReportView } from './InventoryReportView';
 import { OnlineOrdersReportView } from './OnlineOrdersReportView';
 
@@ -1069,41 +1070,20 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
               {reportData?.paymentsBreakdown?.map((p: any) => {
-                let icon = '💵';
-                let label = 'Efectivo Dólares ($)';
-                let borderCol = 'border-emerald-800/80 bg-emerald-950/30';
-
-                if (p.payment_method === 'CASH_BS') {
-                  icon = '🇻🇪';
-                  label = 'Efectivo Bolívares (Bs.)';
-                  borderCol = 'border-teal-800/80 bg-teal-950/30';
-                } else if (p.payment_method === 'PAGO_MOVIL') {
-                  icon = '📲';
-                  label = 'Pago Móvil (Bs.)';
-                  borderCol = 'border-blue-800/80 bg-blue-950/30';
-                } else if (p.payment_method === 'CARD_BS' || p.payment_method === 'CARD') {
-                  icon = '💳';
-                  label = 'Punto de Venta / Débito (Bs.)';
-                  borderCol = 'border-indigo-800/80 bg-indigo-950/30';
-                } else if (p.payment_method === 'ZELLE_USD' || p.payment_method === 'ZELLE') {
-                  icon = '⚡';
-                  label = 'Zelle ($)';
-                  borderCol = 'border-purple-800/80 bg-purple-950/30';
-                } else if (p.payment_method === 'TRANSFER_BS' || p.payment_method === 'TRANSFER') {
-                  icon = '🏦';
-                  label = 'Transferencia Bancaria (Bs.)';
-                  borderCol = 'border-slate-700 bg-slate-800/50';
-                } else if (p.payment_method === 'CREDIT') {
-                  icon = '👤';
-                  label = 'Ventas a Crédito (Por Cobrar)';
-                  borderCol = 'border-amber-800/80 bg-amber-950/30';
-                }
+                const disp = getPaymentMethodDisplay(p.payment_method, p.currency);
+                let borderCol = 'border-slate-700 bg-slate-800/50';
+                if (disp.code === '14') borderCol = 'border-emerald-800/80 bg-emerald-950/30';
+                else if (disp.code === '01') borderCol = 'border-teal-800/80 bg-teal-950/30';
+                else if (disp.code === '07' || disp.code === '08') borderCol = 'border-blue-800/80 bg-blue-950/30';
+                else if (disp.code === '03' || disp.code === '04' || disp.code === '06') borderCol = 'border-indigo-800/80 bg-indigo-950/30';
+                else if (disp.code === '10') borderCol = 'border-amber-800/80 bg-amber-950/30';
+                else if (String(p.payment_method || '').toUpperCase().includes('ZELLE')) borderCol = 'border-purple-800/80 bg-purple-950/30';
 
                 return (
                   <div key={`${p.payment_method}-${p.currency}`} className={`p-4 rounded-2xl border ${borderCol} space-y-2`}>
                     <div className="flex items-center justify-between">
                       <span className="font-extrabold text-xs text-slate-200 flex items-center gap-1.5">
-                        <span>{icon}</span> {label}
+                        <span>{disp.icon}</span> {disp.label}
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
                         {p.count} cobros
