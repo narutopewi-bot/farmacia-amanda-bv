@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pill, Store, Bell, LogOut, ExternalLink, ShieldCheck, Menu, X, Sun, Moon } from 'lucide-react';
+import { Pill, Store, Bell, LogOut, ExternalLink, ShieldCheck, Menu, X, Sun, Moon, RefreshCw } from 'lucide-react';
 import { Employee, Settings } from '../types';
 
 interface NavbarProps {
@@ -16,6 +16,9 @@ interface NavbarProps {
   onToggleMobileMenu?: () => void;
   erpTheme?: 'dark' | 'light';
   onChangeErpTheme?: (theme: 'dark' | 'light') => void;
+  onOpenRateModal?: () => void;
+  onSyncBcv?: () => void;
+  isSyncingBcv?: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -30,7 +33,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   isMobileMenuOpen,
   onToggleMobileMenu,
   erpTheme = 'dark',
-  onChangeErpTheme
+  onChangeErpTheme,
+  onOpenRateModal,
+  onSyncBcv,
+  isSyncingBcv = false
 }) => {
   // 1. PURE CUSTOMER STORE HEADER: NO ACCESS TO ADMINISTRATIVE SYSTEM
   if (currentView === 'store') {
@@ -148,10 +154,41 @@ export const Navbar: React.FC<NavbarProps> = ({
             <ExternalLink className="w-3 h-3 text-emerald-300" />
           </a>
 
-          {/* Real-time DB sync indicator */}
-          <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-400 bg-slate-800/60 px-2.5 py-1.5 rounded-lg border border-slate-700">
+          {/* Tasa BCV Oficial en barra superior */}
+          {settings && (
+            <div className="hidden sm:flex items-center bg-[#004725] border border-emerald-600/50 rounded-xl overflow-hidden shadow-xs">
+              <button
+                type="button"
+                onClick={onOpenRateModal}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs hover:bg-[#005930] transition cursor-pointer"
+                title="Clic para editar manualmente o ver detalles de la Tasa BCV"
+              >
+                <span className="text-emerald-300 font-bold">BCV:</span>
+                <span className="font-mono font-black text-white">
+                  Bs. {(settings.exchange_rate || 85.0).toFixed(2)}
+                </span>
+              </button>
+              {onSyncBcv && (
+                <button
+                  type="button"
+                  onClick={onSyncBcv}
+                  disabled={isSyncingBcv}
+                  className="px-2 py-1.5 border-l border-emerald-700/60 text-emerald-200 hover:text-white hover:bg-[#005930] transition cursor-pointer disabled:opacity-50"
+                  title="Sincronizar tasa oficial del Banco Central de Venezuela ahora"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBcv ? 'animate-spin' : ''}`} />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Real-time Server Sync Indicator */}
+          <div
+            className="hidden xl:flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/60 px-2.5 py-1.5 rounded-xl border border-slate-700"
+            title="Estado de conexión en tiempo real con el servidor del sistema"
+          >
             <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-            <span>{isConnected ? 'BD En Vivo' : 'Conectando...'}</span>
+            <span>{isConnected ? 'Servidor OK' : 'Conectando...'}</span>
           </div>
 
           {/* Quick Theme Switcher (Claro / Oscuro) */}

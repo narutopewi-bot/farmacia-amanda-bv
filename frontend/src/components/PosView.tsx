@@ -32,7 +32,7 @@ interface PosViewProps {
   customers: Customer[];
   employees: Employee[];
   settings: Settings;
-  onUpdateExchangeRate: (rate: number) => Promise<void>;
+  onUpdateExchangeRate?: (rate: number) => Promise<void>;
   onSaleComplete: (sale: Sale, printMode?: 'fiscal' | 'thermal') => void;
   onRefresh?: () => void;
 }
@@ -47,7 +47,6 @@ export const PosView: React.FC<PosViewProps> = ({
   customers,
   employees,
   settings,
-  onUpdateExchangeRate,
   onSaleComplete,
   onRefresh
 }) => {
@@ -142,29 +141,6 @@ export const PosView: React.FC<PosViewProps> = ({
       alert(err.message);
     } finally {
       setIsSavingCustomer(false);
-    }
-  };
-
-  // Exchange rate modal & BCV Auto Sync
-  const [isEditingRate, setIsEditingRate] = useState(false);
-  const [tempRate, setTempRate] = useState(settings?.exchange_rate?.toString() || '85.00');
-  const [isSyncingBcv, setIsSyncingBcv] = useState(false);
-
-  const handleSyncBcv = async () => {
-    setIsSyncingBcv(true);
-    try {
-      const res = await fetch('/api/bcv/sync', { method: 'POST' });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setTempRate(data.rate.toString());
-        showPosNotification(`¡Tasa oficial BCV actualizada a Bs. ${data.rate.toFixed(2)}! (${data.date})`, 'success');
-      } else {
-        showPosNotification(data.error || 'No se pudo obtener la tasa BCV', 'error');
-      }
-    } catch (err: any) {
-      showPosNotification('Error al conectar con el servicio BCV', 'error');
-    } finally {
-      setIsSyncingBcv(false);
     }
   };
 
@@ -1221,80 +1197,42 @@ export const PosView: React.FC<PosViewProps> = ({
     }
   };
 
-  const handleSaveRate = async () => {
-    const newR = Number(tempRate);
-    if (!newR || newR <= 0) return;
-    await onUpdateExchangeRate(newR);
-    setIsEditingRate(false);
-  };
-
   return (
-    <div className="bg-[#0f172a] text-slate-100 rounded-2xl p-3 sm:p-4 lg:p-5 space-y-3.5 shadow-2xl border border-slate-800">
+    <div className="bg-[#0f172a] text-slate-100 rounded-2xl p-3 sm:p-4 lg:p-5 space-y-3 shadow-2xl border border-slate-800">
       
       {/* ========================================================================= */}
-      {/* 1. TOP HEADER BAR: TITLE + CAJA CONTROLS + SEARCH                          */}
+      {/* 1. FILA SUPERIOR: TÍTULO DESPEJADO + CONTROLES OPERATIVOS EN 1 LÍNEA       */}
       {/* ========================================================================= */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-2.5 border-b border-slate-800">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-800">
         
         {/* Brand Title with Green Cross Icon */}
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#10b981] to-[#059669] flex items-center justify-center shadow-md shadow-emerald-950/40 shrink-0">
             <span className="text-white font-black text-lg leading-none select-none">✚</span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-black tracking-tight text-white uppercase">
-                VENTAS
-              </h1>
-              <span className="text-[11px] text-slate-400 font-medium">
-                Tasa BCV: <strong className="text-amber-400 font-mono text-xs">Bs. {rate.toFixed(2)}</strong>
-              </span>
-              <button 
-                type="button"
-                onClick={handleSyncBcv}
-                disabled={isSyncingBcv}
-                className="px-2 py-0.5 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 hover:text-white rounded-md text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                title="Consultar y sincronizar tasa oficial del Banco Central de Venezuela en vivo"
-              >
-                <RefreshCw className={`w-2.5 h-2.5 ${isSyncingBcv ? 'animate-spin text-emerald-400' : ''}`} />
-                <span>{isSyncingBcv ? '...' : 'BCV'}</span>
-              </button>
-              <button 
-                type="button"
-                onClick={() => setIsEditingRate(true)}
-                className="text-slate-400 hover:text-slate-200 underline cursor-pointer text-[10px]"
-              >
-                Manual
-              </button>
-            </div>
-          </div>
+          <h1 className="text-lg sm:text-xl font-black tracking-tight text-white uppercase leading-none">
+            VENTAS
+          </h1>
         </div>
 
-        {/* CASH REGISTER (CAJA) MULTI-TERMINAL CONTROL CENTER */}
-        <div className="flex items-center flex-wrap gap-2.5">
+        {/* Controles compactos en una línea uniforme: Caja + Impresora + Ventas & Anulaciones */}
+        <div className="flex items-center flex-wrap gap-2">
           {currentActiveCaja ? (
-            <div className="flex items-center flex-wrap gap-2 bg-[#162032] border border-emerald-500/40 rounded-2xl px-3.5 py-2 shadow-sm">
-              <div className="flex items-center gap-2">
-                <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black text-white tracking-wide">{currentActiveCaja.nombre_caja}</span>
-                    <span className="text-[10px] bg-emerald-950/80 text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-800">
-                      Turno #{currentActiveCaja.numero}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 font-medium">
-                    Cajero: <strong className="text-slate-200">{currentActiveCaja.usuario_apertura_nombre}</strong> &bull; Fondo: <span className="text-amber-400 font-mono font-bold">${(currentActiveCaja.monto_apertura_usd || 0).toFixed(2)}</span>
-                  </div>
-                </div>
-              </div>
+            <div className="flex items-center flex-wrap gap-1.5 bg-[#162032] border border-emerald-500/40 rounded-xl px-2.5 py-1.5 shadow-xs">
+              <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              <span className="text-xs font-black text-white tracking-wide">
+                {currentActiveCaja.nombre_caja}
+              </span>
+              <span className="text-[10px] bg-emerald-950/80 text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-800">
+                Turno #{currentActiveCaja.numero}
+              </span>
 
               {/* Selector si hay más de 1 caja abierta en la farmacia */}
               {cajasAbiertas.length > 1 && (
                 <select
                   value={currentActiveCaja.id}
                   onChange={(e) => handleSwitchCaja(Number(e.target.value))}
-                  className="bg-[#0f172a] text-slate-200 text-[10px] font-bold py-1 px-2 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer ml-1"
+                  className="bg-[#0f172a] text-slate-200 text-[10px] font-bold py-0.5 px-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   title="Cambiar caja activa en este terminal"
                 >
                   {cajasAbiertas.map(c => (
@@ -1309,10 +1247,10 @@ export const PosView: React.FC<PosViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenPosCerrar(currentActiveCaja)}
-                className="ml-1 px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 hover:border-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
-                title="Cerrar turno de esta caja y emitir arqueo Z"
+                className="ml-0.5 px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 hover:border-rose-600 text-rose-300 hover:text-white rounded-lg text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer"
+                title={`Cerrar turno de ${currentActiveCaja.nombre_caja} (${currentActiveCaja.usuario_apertura_nombre}) y emitir arqueo Z`}
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3 h-3" />
                 <span>Cerrar Caja</span>
               </button>
 
@@ -1321,7 +1259,7 @@ export const PosView: React.FC<PosViewProps> = ({
                 <button
                   type="button"
                   onClick={handleOpenPosAbrir}
-                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-xl text-[10px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                  className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
                   title="Abrir un terminal adicional (ej: Caja 2)"
                 >
                   <Plus className="w-3 h-3 text-emerald-400" />
@@ -1331,101 +1269,95 @@ export const PosView: React.FC<PosViewProps> = ({
             </div>
           ) : (
             <div className="flex items-center flex-wrap gap-2">
-              {/* Botón destacado Abrir Caja */}
               <button
                 type="button"
                 onClick={handleOpenPosAbrir}
-                className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-950/60 flex items-center gap-2 border border-emerald-400/40 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98] animate-pulse hover:animate-none"
+                className="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs rounded-xl shadow-md flex items-center gap-1.5 border border-emerald-400/40 transition-all cursor-pointer"
               >
-                <Unlock className="w-4 h-4 text-emerald-200" />
-                <span>ABRIR CAJA EN VENTAS</span>
+                <Unlock className="w-3.5 h-3.5 text-emerald-200" />
+                <span>ABRIR CAJA</span>
               </button>
 
-              {/* Conectar a caja existente si ya hay cajas abiertas por otros terminales */}
-              {cajasAbiertas.length > 0 && (
-                <div className="flex items-center gap-1.5 bg-[#162032] border border-amber-500/40 rounded-xl px-3 py-1.5">
+              {cajasAbiertas.length > 0 ? (
+                <div className="flex items-center gap-1.5 bg-[#162032] border border-amber-500/40 rounded-xl px-2.5 py-1">
                   <span className="text-[10px] text-amber-300 font-bold">Conectar a:</span>
                   <select
                     onChange={(e) => handleSwitchCaja(Number(e.target.value))}
                     defaultValue=""
-                    className="bg-[#0f172a] text-slate-200 text-[10px] font-bold py-1 px-2 rounded-lg border border-slate-700 focus:outline-none focus:border-amber-500 cursor-pointer"
+                    className="bg-[#0f172a] text-slate-200 text-[10px] font-bold py-0.5 px-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-amber-500 cursor-pointer"
                   >
-                    <option value="" disabled>Seleccionar caja en red...</option>
+                    <option value="" disabled>Seleccionar caja...</option>
                     {cajasAbiertas.map(c => (
                       <option key={c.id} value={c.id}>
-                        {c.nombre_caja} ({c.usuario_apertura_nombre} - Turno #{c.numero})
+                        {c.nombre_caja} ({c.usuario_apertura_nombre} - #{c.numero})
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
-
-              {cajasAbiertas.length === 0 && (
-                <span className="text-[11px] text-amber-400/90 font-medium bg-amber-950/40 border border-amber-800/40 px-3 py-1.5 rounded-xl">
-                  ⚠️ Sin caja activa. Abre una caja para registrar ventas.
+              ) : (
+                <span className="text-[11px] text-amber-400/90 font-semibold bg-amber-950/40 border border-amber-800/40 px-2.5 py-1.5 rounded-xl">
+                  ⚠️ Sin caja activa
                 </span>
               )}
             </div>
           )}
 
-          {/* INDICADOR EN VIVO DEL PUENTE FISCAL (ACLAS PP9-PLUS) */}
+          {/* INDICADOR COMPACTO DEL PUENTE FISCAL (ACLAS PP9-PLUS) */}
           <button
             type="button"
             onClick={() => setShowFiscalDiagnosticModal(true)}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-2xl border transition-all cursor-pointer shadow-sm text-left ${
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-all cursor-pointer shadow-xs text-left ${
               fiscalBridgeStatus.online
                 ? 'bg-[#121c2e] border-blue-500/50 hover:border-blue-400 text-blue-200'
                 : 'bg-[#22171d] border-amber-500/40 hover:border-amber-400 text-amber-300'
             }`}
-            title="Clic para ver estado y diagnóstico de la impresora fiscal ACLAS PP9-PLUS"
+            title={
+              fiscalBridgeStatus.online
+                ? `Impresora Fiscal en línea • Serial: ${fiscalBridgeStatus.info?.printerSerial || 'ZZP0014899'} • Próx. Factura: #${fiscalBridgeStatus.info?.nextInvoiceNumber || '00016622'} (clic para diagnóstico)`
+                : 'Impresora Fiscal desconectada (clic para abrir diagnóstico y ayuda)'
+            }
           >
-            <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+            <div className={`w-2 h-2 rounded-full shrink-0 ${
               fiscalBridgeStatus.online ? 'bg-blue-400 animate-pulse' : 'bg-amber-500'
             }`} />
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-black text-white">ACLAS PP9-PLUS</span>
-                <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border uppercase tracking-wider ${
-                  fiscalBridgeStatus.online
-                    ? 'bg-blue-500/20 text-blue-300 border-blue-400/40'
-                    : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
-                }`}>
-                  {fiscalBridgeStatus.online ? '● EN LÍNEA' : '○ DESCONECTADO'}
-                </span>
-              </div>
-              <div className="text-[10px] text-slate-400 font-medium">
-                {fiscalBridgeStatus.online 
-                  ? `Serial: ${fiscalBridgeStatus.info?.printerSerial || 'ZZP0014899'} • Próx. Factura: #${fiscalBridgeStatus.info?.nextInvoiceNumber || '00016622'}`
-                  : 'Puente cerrado (clic para ayuda)'}
-              </div>
-            </div>
+            <span className="text-xs font-black text-white whitespace-nowrap">ACLAS PP9-PLUS</span>
+            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider whitespace-nowrap ${
+              fiscalBridgeStatus.online
+                ? 'bg-blue-500/20 text-blue-300 border-blue-400/40'
+                : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+            }`}>
+              {fiscalBridgeStatus.online
+                ? `EN LÍNEA · #${fiscalBridgeStatus.info?.nextInvoiceNumber || 'OK'}`
+                : 'DESCONECTADO'}
+            </span>
           </button>
 
-          {/* BOTÓN HISTORIAL DE VENTAS Y ANULACIONES / NOTAS DE CRÉDITO */}
+          {/* BOTÓN COMPACTO HISTORIAL DE VENTAS Y ANULACIONES */}
           <button
             type="button"
             onClick={handleOpenSalesHistory}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-2xl border border-slate-700 bg-[#162032] hover:bg-[#1e293b] hover:border-slate-600 text-slate-200 transition cursor-pointer shadow-sm text-left"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-[#162032] hover:bg-[#1e293b] hover:border-slate-600 text-slate-200 transition cursor-pointer shadow-xs text-xs font-black whitespace-nowrap"
             title="Ver historial de ventas y emitir Notas de Crédito / Anulaciones SENIAT"
           >
-            <Receipt className="w-4 h-4 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-xs font-black text-white block leading-none">Ventas & Anulaciones</span>
-              <span className="text-[10px] text-slate-400 font-medium">Notas de Crédito</span>
-            </div>
+            <Receipt className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Ventas & Anulaciones</span>
           </button>
         </div>
+      </div>
 
-        {/* Search Bar */}
-        <div className="flex items-center gap-2 w-full xl:w-auto">
-          <div className="relative flex-1 xl:w-80">
+      {/* ========================================================================= */}
+      {/* 2. FILA DE BÚSQUEDA + MODO RÁPIDO (SIN FOTOS / CON FOTOS)                 */}
+      {/* ========================================================================= */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+          <div className="relative flex-1 max-w-2xl">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Buscar medicamentos (nombre, código)..."
-              className="w-full bg-[#1e293b] border border-slate-700/80 rounded-xl pl-9 pr-8 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 transition font-medium"
+              placeholder="Buscar medicamentos (nombre, código, principio activo)..."
+              className="w-full bg-[#1e293b] border border-slate-700/80 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 transition font-medium"
             />
             {search && (
               <button
@@ -1442,11 +1374,27 @@ export const PosView: React.FC<PosViewProps> = ({
             <button
               type="button"
               onClick={() => setSearch('')}
-              className="text-[10px] font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 transition cursor-pointer shrink-0"
+              className="text-[10px] font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 px-2.5 py-2 rounded-xl border border-slate-700 transition cursor-pointer shrink-0"
             >
               Ver todos ({products.length})
             </button>
           )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* View mode toggle: Sin fotos (Rapido) vs Con fotos */}
+          <button
+            type="button"
+            onClick={() => setShowProductImages(prev => !prev)}
+            className={`shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 border cursor-pointer ${
+              showProductImages 
+                ? 'bg-blue-600/20 text-blue-300 border-blue-500/40 hover:bg-blue-600/30' 
+                : 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-600/30'
+            }`}
+            title={showProductImages ? 'Cambiar a modo rápido sin imágenes' : 'Ver productos con imágenes'}
+          >
+            <span>{showProductImages ? '🖼️ Con Fotos' : '⚡ Sin Fotos (Rápido)'}</span>
+          </button>
 
           {/* Mobile Cart Button */}
           <button
@@ -1465,44 +1413,28 @@ export const PosView: React.FC<PosViewProps> = ({
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. CATEGORY FILTER PILLS + VISTA RAPIDA TOGGLE                            */}
+      {/* 3. CATEGORY FILTER PILLS                                                  */}
       {/* ========================================================================= */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5 select-none">
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-          {categories.map(cat => {
-            const isSelected = selectedCategory === cat;
-            return (
-              <button
-                key={cat}
-                onClick={() => {
-                  setSelectedCategory(cat);
-                  if (cat === 'ALL') setSearch('');
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#10b981] text-white shadow-sm'
-                    : 'bg-[#1e293b] text-slate-300 hover:bg-[#334155] hover:text-white border border-slate-700/60'
-                }`}
-              >
-                {cat === 'ALL' ? 'Todos los Medicamentos' : cat}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* View mode toggle: Sin fotos (Rapido) vs Con fotos */}
-        <button
-          type="button"
-          onClick={() => setShowProductImages(prev => !prev)}
-          className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold transition flex items-center gap-1 border cursor-pointer ${
-            showProductImages 
-              ? 'bg-blue-600/20 text-blue-300 border-blue-500/40 hover:bg-blue-600/30' 
-              : 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-600/30'
-          }`}
-          title={showProductImages ? 'Cambiar a modo rapido sin imagenes' : 'Ver productos con imagenes'}
-        >
-          <span>{showProductImages ? '🖼️ Con Fotos' : '⚡ Sin Fotos (Rapido)'}</span>
-        </button>
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5 select-none">
+        {categories.map(cat => {
+          const isSelected = selectedCategory === cat;
+          return (
+            <button
+              key={cat}
+              onClick={() => {
+                setSelectedCategory(cat);
+                if (cat === 'ALL') setSearch('');
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                isSelected
+                  ? 'bg-[#10b981] text-white shadow-sm'
+                  : 'bg-[#1e293b] text-slate-300 hover:bg-[#334155] hover:text-white border border-slate-700/60'
+              }`}
+            >
+              {cat === 'ALL' ? 'Todos los Medicamentos' : cat}
+            </button>
+          );
+        })}
       </div>
 
       {/* ========================================================================= */}
@@ -2572,85 +2504,6 @@ export const PosView: React.FC<PosViewProps> = ({
               </button>
             </div>
 
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 5. BCV RATE EDIT MODAL                                                    */}
-      {/* ========================================================================= */}
-      {/* ========================================================================= */}
-      {/* 5. BCV RATE EDIT & AUTO-SYNC MODAL                                        */}
-      {/* ========================================================================= */}
-      {isEditingRate && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-[#162032] border border-slate-800 rounded-3xl p-5 w-full max-w-sm text-white shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold">
-                  🏦
-                </div>
-                <div>
-                  <h3 className="text-sm font-black text-white">Tasa Oficial BCV</h3>
-                  <p className="text-[10px] text-slate-400">Banco Central de Venezuela</p>
-                </div>
-              </div>
-              <button onClick={() => setIsEditingRate(false)} className="text-slate-400 hover:text-white cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Sincronización Automática con 1 Clic */}
-            <div className="p-3 bg-[#0f172a] rounded-2xl border border-slate-800 space-y-2 text-center">
-              <p className="text-[11px] text-slate-300 font-medium leading-tight">
-                Consulta en vivo al Banco Central de Venezuela:
-              </p>
-              <button
-                type="button"
-                onClick={handleSyncBcv}
-                disabled={isSyncingBcv}
-                className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBcv ? 'animate-spin' : ''}`} />
-                <span>{isSyncingBcv ? 'Consultando al BCV...' : 'Sincronizar Tasa Oficial Ahora'}</span>
-              </button>
-              {settings?.bcv_last_updated && (
-                <p className="text-[9px] text-slate-400">
-                  Fecha BCV: <strong className="text-emerald-400">{settings.bcv_last_updated}</strong>
-                </p>
-              )}
-            </div>
-
-            {/* Ajuste Manual */}
-            <div className="space-y-1.5 pt-1">
-              <label className="text-xs text-slate-300 block font-bold">
-                O cambiar manualmente (Bs./USD):
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                value={tempRate}
-                onChange={e => setTempRate(e.target.value)}
-                className="w-full bg-[#0f172a] border border-slate-700 rounded-xl p-2.5 text-base font-mono text-white font-black focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setIsEditingRate(false)}
-                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
-              >
-                Cerrar
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveRate}
-                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
-              >
-                Guardar Manual
-              </button>
-            </div>
           </div>
         </div>
       )}

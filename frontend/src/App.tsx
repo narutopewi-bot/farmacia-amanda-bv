@@ -4,7 +4,7 @@ import {
   Truck, ShoppingBag, Warehouse as WarehouseIcon, UserCheck, 
   Landmark, Bell, BarChart3, Store, CheckCircle, ExternalLink,
   CreditCard, Settings as SettingsIcon, Menu, X, LayoutDashboard,
-  PanelLeftClose, PanelLeftOpen
+  PanelLeftClose, PanelLeftOpen, RefreshCw
 } from 'lucide-react';
 import { socket } from './socket';
 import { Product, Customer, Supplier, Employee, OnlineOrder, Sale, Settings, Category } from './types';
@@ -63,6 +63,10 @@ export function App() {
     }
   });
   const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
+  const [showRateModal, setShowRateModal] = useState<boolean>(false);
+  const [tempRate, setTempRate] = useState<string>('85.00');
+  const [isSyncingBcv, setIsSyncingBcv] = useState<boolean>(false);
+  const [rateFeedback, setRateFeedback] = useState<string>('');
   const [receiptAutoPrintMode, setReceiptAutoPrintMode] = useState<'thermal' | 'fiscal' | null>(null);
   const [erpTheme, setErpTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -263,6 +267,43 @@ export function App() {
     }
   };
 
+  const handleOpenRateModal = () => {
+    setTempRate((settings?.exchange_rate || 85.0).toFixed(2));
+    setRateFeedback('');
+    setShowRateModal(true);
+  };
+
+  const handleSyncBcvGlobal = async () => {
+    setIsSyncingBcv(true);
+    setRateFeedback('');
+    try {
+      const res = await fetch('/api/bcv/sync', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setTempRate(Number(data.rate).toFixed(2));
+        setSettings(prev => ({
+          ...prev,
+          exchange_rate: Number(data.rate),
+          bcv_last_updated: data.date || prev.bcv_last_updated
+        }));
+        setRateFeedback(`Tasa BCV actualizada a Bs. ${Number(data.rate).toFixed(2)}`);
+      } else {
+        setRateFeedback(data.error || 'No se pudo consultar la tasa BCV');
+      }
+    } catch {
+      setRateFeedback('Error al conectar con el servicio BCV');
+    } finally {
+      setIsSyncingBcv(false);
+    }
+  };
+
+  const handleSaveManualRate = async () => {
+    const parsed = Number(tempRate);
+    if (!parsed || parsed <= 0) return;
+    await handleUpdateExchangeRate(parsed);
+    setShowRateModal(false);
+  };
+
   useEffect(() => {
     fetchAllData();
 
@@ -401,6 +442,9 @@ export function App() {
         onToggleMobileMenu={() => setIsMobileMenuOpen(prev => !prev)}
         erpTheme={erpTheme}
         onChangeErpTheme={handleChangeErpTheme}
+        onOpenRateModal={handleOpenRateModal}
+        onSyncBcv={handleSyncBcvGlobal}
+        isSyncingBcv={isSyncingBcv}
       />
 
       {/* Main Content Area */}
@@ -644,9 +688,8 @@ export function App() {
                     customers={customers}
                     employees={employees}
                     settings={settings}
-                    onUpdateExchangeRate={handleUpdateExchangeRate}
                     onRefresh={fetchAllData}
-                    onSaleComplete={(sale, printMode = 'fiscal') => {
+                    onSaleComplete={(_sale, _printMode = 'fiscal') => {
                       fetchAllData();
                       // Cobro directo sin ventana emergente: el POS procesa e imprime directo por la impresora fiscal
                     }}
@@ -809,6 +852,81 @@ export function App() {
             </button>
           </nav>
 
+        </div>
+      )}
+
+      {/* BCV Exchange Rate Modal (opened from Top Navbar) */}
+      {showRateModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-[#162032] border border-slate-800 rounded-3xl p-5 w-full max-w-sm text-white shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center font-bold">
+                  🏦
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white">Tasa Oficial BCV</h3>
+                  <p className="text-[10px] text-slate-400">Banco Central de Venezuela</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowRateModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-[#0f172a] rounded-2xl border border-slate-800 space-y-2 text-center">
+              <p className="text-[11px] text-slate-300 font-medium leading-tight">
+                Consulta en vivo al Banco Central de Venezuela:
+              </p>
+              <button
+                type="button"
+                onClick={handleSyncBcvGlobal}
+                disabled={isSyncingBcv}
+                className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingBcv ? 'animate-spin' : ''}`} />
+                <span>{isSyncingBcv ? 'Consultando al BCV...' : 'Sincronizar Tasa Oficial Ahora'}</span>
+              </button>
+              {rateFeedback && (
+                <p className="text-[11px] font-bold text-emerald-400">{rateFeedback}</p>
+              )}
+              {settings?.bcv_last_updated && (
+                <p className="text-[9px] text-slate-400">
+                  Fecha BCV: <strong className="text-emerald-400">{settings.bcv_last_updated}</strong>
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <label className="text-xs text-slate-300 block font-bold">
+                O cambiar manualmente (Bs./USD):
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={tempRate}
+                onChange={e => setTempRate(e.target.value)}
+                className="w-full bg-[#0f172a] border border-slate-700 rounded-xl p-2.5 text-base font-mono text-white font-black focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowRateModal(false)}
+                className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveManualRate}
+                className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Guardar Manual
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
