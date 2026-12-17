@@ -956,7 +956,6 @@ export const PosView: React.FC<PosViewProps> = ({
       assignAllToCredit();
     } else {
       resetAllPaymentInputs();
-      setPayCashUsd(totalUsd.toFixed(2));
     }
     setErrorMsg('');
     setIsPaymentModalOpen(true);
@@ -2014,69 +2013,7 @@ export const PosView: React.FC<PosViewProps> = ({
             {/* LISTA DE FORMAS DE PAGO SINCRONIZADAS CON IMPRESORA FISCAL ACLAS PP9-PLUS (01–24) */}
             <div className="space-y-2.5 text-xs max-h-[46vh] overflow-y-auto pr-1">
 
-              {/* 14. DIVISAS ($ USD) */}
-              <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="font-bold text-white flex items-center gap-1.5">
-                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">14</span>
-                    <span>DIVISAS ($ USD Efectivo)</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => assignRemainingToMethod('cashUsd')}
-                    className="text-[10px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
-                  >
-                    Pagar restante en $
-                  </button>
-                </div>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={payCashUsd}
-                    onChange={e => setPayCashUsd(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full pl-8 pr-3 py-2 bg-[#162032] border border-slate-700 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* 01. EFECTIVO (Bs. VES) */}
-              <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-white flex items-center gap-1.5">
-                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/40">01</span>
-                    <span>EFECTIVO (Bolívares Bs.)</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => assignRemainingToMethod('cashBs')}
-                    className="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
-                  >
-                    Pagar restante en Bs.
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-8 relative">
-                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={payCashBs}
-                      onChange={e => setPayCashBs(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full pl-10 pr-3 py-2 bg-[#162032] border border-slate-700 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-4 text-right bg-[#162032] p-2 rounded-xl border border-slate-800">
-                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
-                    <span className="font-mono font-black text-emerald-400 text-xs">${eqCashBsUsd.toFixed(2)} USD</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 04. T. DEBITO (Bs. VES) */}
+              {/* 04. T. DEBITO (Bs. VES) — OPCIÓN 1 */}
               <div className="p-3 bg-amber-950/20 hover:bg-amber-950/30 rounded-2xl border border-amber-900/40 transition space-y-2">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-bold text-amber-300 flex items-center gap-1.5">
@@ -2115,6 +2052,40 @@ export const PosView: React.FC<PosViewProps> = ({
                   placeholder="# Lote / Aprobación Débito (Opcional)..."
                   className="w-full px-3 py-1.5 bg-[#0f172a] border border-amber-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
                 />
+              </div>
+
+              {/* 01. EFECTIVO (Bs. VES) */}
+              <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/40">01</span>
+                    <span>EFECTIVO (Bolívares Bs.)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('cashBs')}
+                    className="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en Bs.
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-8 relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={payCashBs}
+                      onChange={e => setPayCashBs(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full pl-10 pr-3 py-2 bg-[#162032] border border-slate-700 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 text-right bg-[#162032] p-2 rounded-xl border border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Equivale a:</span>
+                    <span className="font-mono font-black text-emerald-400 text-xs">${eqCashBsUsd.toFixed(2)} USD</span>
+                  </div>
+                </div>
               </div>
 
               {/* 03. T. CREDITO (Bs. VES) */}
@@ -2314,6 +2285,34 @@ export const PosView: React.FC<PosViewProps> = ({
                   placeholder="Titular / correo de envío (Opcional)..."
                   className="w-full px-3 py-1.5 bg-[#0f172a] border border-purple-800/60 rounded-xl text-xs font-mono font-bold text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
                 />
+              </div>
+
+              {/* 14. DIVISAS ($ USD) — AL FINAL DE CONTADO */}
+              <div className="p-3 bg-[#0f172a] hover:bg-[#131d33] rounded-2xl border border-slate-800 transition">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">14</span>
+                    <span>DIVISAS ($ USD Efectivo)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => assignRemainingToMethod('cashUsd')}
+                    className="text-[10px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 px-2.5 py-0.5 rounded-lg font-bold transition cursor-pointer"
+                  >
+                    Pagar restante en $
+                  </button>
+                </div>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center font-bold text-slate-400">$</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={payCashUsd}
+                    onChange={e => setPayCashUsd(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full pl-8 pr-3 py-2 bg-[#162032] border border-slate-700 rounded-xl font-mono font-bold text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
               </div>
 
               {/* 10. CREDITO ($ USD) */}
