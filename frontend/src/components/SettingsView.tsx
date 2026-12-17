@@ -41,7 +41,11 @@ import {
   Trash2,
   Search,
   Printer,
-  X
+  X,
+  Sun,
+  Moon,
+  Palette,
+  Monitor
 } from 'lucide-react';
 import { Settings, Employee, Category } from '../types';
 import { FISCAL_PAYMENT_METHODS } from '../utils/fiscalPayments';
@@ -52,6 +56,8 @@ interface SettingsViewProps {
   currentUser: Employee | null;
   categories?: Category[];
   onRefresh: () => void;
+  erpTheme?: 'dark' | 'light';
+  onChangeErpTheme?: (theme: 'dark' | 'light') => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ 
@@ -59,9 +65,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   employees, 
   currentUser,
   categories = [],
-  onRefresh 
+  onRefresh,
+  erpTheme = 'dark',
+  onChangeErpTheme
 }) => {
-  const [activeTab, setActiveTab] = useState<'BANK' | 'PROFILE' | 'PASSWORDS' | 'DELIVERY' | 'CATEGORIES' | 'FISCAL'>('BANK');
+  const [activeTab, setActiveTab] = useState<'BANK' | 'PROFILE' | 'PASSWORDS' | 'DELIVERY' | 'CATEGORIES' | 'FISCAL' | 'APPEARANCE'>('BANK');
   const [isSaving, setIsSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -667,6 +675,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {fiscalForm.fiscal_printer_enabled && (
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
           )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab('APPEARANCE')}
+          className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition cursor-pointer ${
+            activeTab === 'APPEARANCE'
+              ? 'bg-emerald-600 text-white shadow-md'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-800'
+          }`}
+        >
+          <Palette className="w-4 h-4" />
+          <span>Apariencia & Tema</span>
+          <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+            activeTab === 'APPEARANCE'
+              ? 'bg-emerald-800 text-white'
+              : 'bg-slate-800 text-amber-300 border border-slate-700'
+          }`}>
+            {erpTheme === 'light' ? 'Claro' : 'Oscuro'}
+          </span>
         </button>
       </div>
 
@@ -1785,6 +1812,154 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
+        </div>
+      )}
+
+      {/* TAB 7: APARIENCIA Y TEMA (CLARO / OSCURO) */}
+      {activeTab === 'APPEARANCE' && (
+        <div className="space-y-5">
+          <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-md space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-emerald-950/70 border border-emerald-800/80 text-emerald-400 rounded-xl">
+                  <Palette className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-white">
+                    Tema Visual del Panel Administrativo (ERP)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Elige entre Tema Oscuro o Tema Claro según la iluminación de tu farmacia o mostrador.
+                  </p>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs font-bold text-slate-200 self-start sm:self-auto">
+                <Monitor className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Actual: {erpTheme === 'light' ? 'Tema Claro ☀️' : 'Tema Oscuro 🌙'}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Tarjeta Tema Oscuro */}
+              <button
+                type="button"
+                onClick={() => onChangeErpTheme?.('dark')}
+                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between gap-4 ${
+                  erpTheme === 'dark'
+                    ? 'border-emerald-500 bg-emerald-950/30 shadow-lg'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="space-y-3">
+                  {/* Mini Preview Oscuro */}
+                  <div
+                    className="rounded-xl overflow-hidden border border-slate-700/80 p-2.5 space-y-2"
+                    style={{ backgroundColor: '#090d16' }}
+                  >
+                    <div className="h-3 rounded flex items-center px-2 justify-between" style={{ backgroundColor: '#012b18' }}>
+                      <span className="w-8 h-1 rounded" style={{ backgroundColor: '#34d399' }} />
+                      <span className="w-3 h-1 rounded" style={{ backgroundColor: 'rgba(255,255,255,0.6)' }} />
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="w-1/4 h-12 rounded p-1.5 space-y-1" style={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}>
+                        <div className="h-1.5 w-full rounded" style={{ backgroundColor: '#006837' }} />
+                        <div className="h-1 w-3/4 rounded" style={{ backgroundColor: '#334155' }} />
+                        <div className="h-1 w-2/3 rounded" style={{ backgroundColor: '#334155' }} />
+                      </div>
+                      <div className="flex-1 h-12 rounded p-1.5 space-y-1.5" style={{ backgroundColor: '#0f172a', border: '1px solid #1e293b' }}>
+                        <div className="flex justify-between items-center">
+                          <span className="h-1.5 w-12 rounded" style={{ backgroundColor: '#e2e8f0' }} />
+                          <span className="h-2 w-6 rounded" style={{ backgroundColor: '#059669' }} />
+                        </div>
+                        <div className="h-4 rounded" style={{ backgroundColor: '#162032', border: '1px solid #334155' }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Moon className="w-5 h-5 text-blue-400" />
+                      <div>
+                        <h4 className="font-extrabold text-sm text-white">Tema Oscuro</h4>
+                        <p className="text-[11px] text-slate-400">Reduce fatiga visual en turnos nocturnos o poca luz.</p>
+                      </div>
+                    </div>
+                    {erpTheme === 'dark' && (
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                        Activo
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              {/* Tarjeta Tema Claro */}
+              <button
+                type="button"
+                onClick={() => onChangeErpTheme?.('light')}
+                className={`text-left p-4 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between gap-4 ${
+                  erpTheme === 'light'
+                    ? 'border-emerald-500 bg-emerald-950/30 shadow-lg'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="space-y-3">
+                  {/* Mini Preview Claro */}
+                  <div
+                    className="rounded-xl overflow-hidden p-2.5 space-y-2"
+                    style={{ backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1' }}
+                  >
+                    <div className="h-3 rounded flex items-center px-2 justify-between" style={{ backgroundColor: '#012b18' }}>
+                      <span className="w-8 h-1 rounded" style={{ backgroundColor: '#6ee7b7' }} />
+                      <span className="w-3 h-1 rounded" style={{ backgroundColor: 'rgba(255,255,255,0.85)' }} />
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="w-1/4 h-12 rounded p-1.5 space-y-1" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                        <div className="h-1.5 w-full rounded" style={{ backgroundColor: '#006837' }} />
+                        <div className="h-1 w-3/4 rounded" style={{ backgroundColor: '#cbd5e1' }} />
+                        <div className="h-1 w-2/3 rounded" style={{ backgroundColor: '#cbd5e1' }} />
+                      </div>
+                      <div className="flex-1 h-12 rounded p-1.5 space-y-1.5" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                        <div className="flex justify-between items-center">
+                          <span className="h-1.5 w-12 rounded" style={{ backgroundColor: '#1e293b' }} />
+                          <span className="h-2 w-6 rounded" style={{ backgroundColor: '#059669' }} />
+                        </div>
+                        <div className="h-4 rounded" style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sun className="w-5 h-5 text-amber-400" />
+                      <div>
+                        <h4 className="font-extrabold text-sm text-white">Tema Claro</h4>
+                        <p className="text-[11px] text-slate-400">Máxima legibilidad en farmacias con iluminación diurna fuerte.</p>
+                      </div>
+                    </div>
+                    {erpTheme === 'light' && (
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider shrink-0">
+                        Activo
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-blue-950/30 border border-blue-800/50 text-xs text-blue-200 flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+              <div className="space-y-1 leading-relaxed">
+                <p>
+                  <strong>Guardado automático por computadora / navegador:</strong> Cada caja o usuario puede elegir Tema Claro u Oscuro de forma independiente y el sistema lo recordará al volver a abrirlo.
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Este ajuste solo afecta al Panel Administrativo (ERP) y pantalla de ingreso. La Tienda Online pública para clientes y los tickets/recibos térmicos de impresión conservan siempre su diseño claro original.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

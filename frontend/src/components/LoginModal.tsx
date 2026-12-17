@@ -8,16 +8,25 @@ import {
   AlertCircle, 
   Store, 
   Pill,
-  ExternalLink
+  ExternalLink,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { Employee } from '../types';
 
 interface LoginModalProps {
   onLoginSuccess: (user: Employee) => void;
   onGoToStore: () => void;
+  erpTheme?: 'dark' | 'light';
+  onChangeErpTheme?: (theme: 'dark' | 'light') => void;
 }
 
-export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onGoToStore }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({
+  onLoginSuccess,
+  onGoToStore,
+  erpTheme = 'dark',
+  onChangeErpTheme
+}) => {
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -61,9 +70,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess, onGoToSt
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center min-h-screen bg-[#090d16] text-white p-4 sm:p-6 select-none overflow-y-auto">
+    <div className={`fixed inset-0 z-50 flex flex-col items-center justify-center min-h-screen bg-[#090d16] text-white p-4 sm:p-6 select-none overflow-y-auto ${erpTheme === 'light' ? 'erp-theme-light' : ''}`}>
+      {onChangeErpTheme && (
+        <button
+          type="button"
+          onClick={() => onChangeErpTheme(erpTheme === 'light' ? 'dark' : 'light')}
+          className="fixed top-4 right-4 z-10 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-200 text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition"
+          title={erpTheme === 'light' ? 'Cambiar a Tema Oscuro' : 'Cambiar a Tema Claro'}
+        >
+          {erpTheme === 'light' ? <Moon className="w-4 h-4 text-slate-700" /> : <Sun className="w-4 h-4 text-amber-400" />}
+          <span>{erpTheme === 'light' ? 'Tema Oscuro' : 'Tema Claro'}</span>
+        </button>
+      )}
       
-      {/* Floating Centered Dark Card */}
+      {/* Floating Centered Card */}
       <div className="w-full max-w-[430px] bg-slate-900 rounded-[32px] sm:rounded-[36px] shadow-2xl p-7 sm:p-9 text-center border border-slate-800 animate-in fade-in zoom-in-95 duration-200">
         
         {/* Official Brand Emblem */}

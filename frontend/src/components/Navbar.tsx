@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pill, Store, Bell, LogOut, ExternalLink, ShieldCheck, Menu, X } from 'lucide-react';
+import { Pill, Store, Bell, LogOut, ExternalLink, ShieldCheck, Menu, X, Sun, Moon } from 'lucide-react';
 import { Employee, Settings } from '../types';
 
 interface NavbarProps {
@@ -14,6 +14,8 @@ interface NavbarProps {
   settings?: Settings;
   isMobileMenuOpen?: boolean;
   onToggleMobileMenu?: () => void;
+  erpTheme?: 'dark' | 'light';
+  onChangeErpTheme?: (theme: 'dark' | 'light') => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -26,7 +28,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   settings,
   isMobileMenuOpen,
-  onToggleMobileMenu
+  onToggleMobileMenu,
+  erpTheme = 'dark',
+  onChangeErpTheme
 }) => {
   // 1. PURE CUSTOMER STORE HEADER: NO ACCESS TO ADMINISTRATIVE SYSTEM
   if (currentView === 'store') {
@@ -149,6 +153,26 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
             <span>{isConnected ? 'BD En Vivo' : 'Conectando...'}</span>
           </div>
+
+          {/* Quick Theme Switcher (Claro / Oscuro) */}
+          {onChangeErpTheme && (
+            <button
+              type="button"
+              onClick={() => onChangeErpTheme(erpTheme === 'light' ? 'dark' : 'light')}
+              className="p-2 text-amber-300 hover:text-white bg-[#004725]/80 hover:bg-[#005930] rounded-xl border border-emerald-700/60 transition flex items-center gap-1.5 cursor-pointer"
+              title={erpTheme === 'light' ? 'Cambiar a Tema Oscuro' : 'Cambiar a Tema Claro'}
+              aria-label={erpTheme === 'light' ? 'Cambiar a Tema Oscuro' : 'Cambiar a Tema Claro'}
+            >
+              {erpTheme === 'light' ? (
+                <Moon className="w-4 h-4 text-emerald-100" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-300" />
+              )}
+              <span className="hidden lg:inline text-[11px] font-bold text-emerald-100">
+                {erpTheme === 'light' ? 'Oscuro' : 'Claro'}
+              </span>
+            </button>
+          )}
 
           {/* Pending Online Orders Notification */}
           <button

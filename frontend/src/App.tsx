@@ -64,6 +64,28 @@ export function App() {
   });
   const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
   const [receiptAutoPrintMode, setReceiptAutoPrintMode] = useState<'thermal' | 'fiscal' | null>(null);
+  const [erpTheme, setErpTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('farmacia_erp_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  const handleChangeErpTheme = (nextTheme: 'dark' | 'light') => {
+    setErpTheme(nextTheme);
+    try {
+      localStorage.setItem('farmacia_erp_theme', nextTheme);
+    } catch {}
+  };
+
+  useEffect(() => {
+    const isLightAdmin = currentView === 'admin' && erpTheme === 'light';
+    document.documentElement.classList.toggle('erp-light-scroll', isLightAdmin);
+    return () => {
+      document.documentElement.classList.remove('erp-light-scroll');
+    };
+  }, [currentView, erpTheme]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('farmacia_sidebar_collapsed') === 'true';
@@ -355,8 +377,11 @@ export function App() {
     }
   }, [sidebarLinks, activeTab, currentUser]);
 
+  const isErpLight = currentView === 'admin' && erpTheme === 'light';
+
   return (
-    <div className="min-h-screen bg-[#090d16] flex flex-col font-sans text-slate-100">
+    <div className={`min-h-screen flex flex-col font-sans ${isErpLight ? 'bg-[#f1f5f9] text-slate-900' : 'bg-[#090d16] text-slate-100'}`}>
+      <div className={`flex-1 flex flex-col ${isErpLight ? 'erp-theme-light' : ''}`}>
       
       {/* Universal Top Bar */}
       <Navbar
@@ -374,6 +399,8 @@ export function App() {
         settings={settings}
         isMobileMenuOpen={isMobileMenuOpen}
         onToggleMobileMenu={() => setIsMobileMenuOpen(prev => !prev)}
+        erpTheme={erpTheme}
+        onChangeErpTheme={handleChangeErpTheme}
       />
 
       {/* Main Content Area */}
@@ -717,6 +744,8 @@ export function App() {
                     currentUser={currentUser}
                     categories={categories}
                     onRefresh={fetchAllData}
+                    erpTheme={erpTheme}
+                    onChangeErpTheme={handleChangeErpTheme}
                   />
                 )}
               </>
@@ -783,7 +812,9 @@ export function App() {
         </div>
       )}
 
-      {/* Printable Receipt Modal */}
+      </div>
+
+      {/* Printable Receipt Modal (Always outside .erp-theme-light so tickets stay pixel-accurate) */}
       <ReceiptModal
         sale={currentSaleReceipt}
         settings={settings}
@@ -797,6 +828,8 @@ export function App() {
       {/* Login Modal: Activated if no user session or user clicked 'Ingresar' */}
       {(showLoginModal || (!currentUser && currentView === 'admin')) && (
         <LoginModal
+          erpTheme={erpTheme}
+          onChangeErpTheme={handleChangeErpTheme}
           onLoginSuccess={handleLoginSuccess}
           onGoToStore={() => {
             setShowLoginModal(false);

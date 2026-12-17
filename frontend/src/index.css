@@ -24,3 +24,669 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* ============================================================================
+   MODO CLARO DEL PANEL ADMINISTRATIVO (ERP) - AMANDA B&V C.A.
+   Aplica únicamente dentro de .erp-theme-light (no altera Tienda Online ni Tickets)
+   ============================================================================ */
+
+html.erp-light-scroll,
+html.erp-light-scroll body {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  color-scheme: light;
+}
+
+.erp-theme-light {
+  background-color: #f1f5f9;
+  color: #0f172a;
+  color-scheme: light;
+}
+
+/* 1. Superficies Base (Lienzo, Tarjetas, Modales y Sub-paneles) */
+.erp-theme-light.bg-\[\#090d16\],
+.erp-theme-light .bg-\[\#090d16\],
+.erp-theme-light .bg-\[\#070b14\],
+.erp-theme-light .bg-\[\#080d19\],
+.erp-theme-light .bg-\[\#0b1120\],
+.erp-theme-light .bg-slate-950 {
+  background-color: #f1f5f9;
+}
+
+.erp-theme-light .bg-slate-950\/40,
+.erp-theme-light .bg-slate-950\/60,
+.erp-theme-light .bg-slate-950\/80 {
+  background-color: #f8fafc;
+}
+
+.erp-theme-light .bg-\[\#090d16\]\/70 {
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+}
+
+.erp-theme-light .bg-\[\#090d16\]\/70 .text-emerald-300 {
+  color: #047857;
+}
+
+.erp-theme-light .bg-\[\#0f172a\],
+.erp-theme-light .bg-\[\#111827\],
+.erp-theme-light .bg-slate-900 {
+  background-color: #ffffff;
+}
+
+.erp-theme-light .bg-\[\#0f172a\]\/95 {
+  background-color: rgba(255, 255, 255, 0.96);
+}
+
+.erp-theme-light .bg-\[\#0f172a\]\/50,
+.erp-theme-light .bg-slate-900\/90,
+.erp-theme-light .bg-slate-900\/80,
+.erp-theme-light .bg-slate-900\/70,
+.erp-theme-light .bg-slate-900\/60,
+.erp-theme-light .bg-slate-900\/50 {
+  background-color: rgba(255, 255, 255, 0.95);
+}
+
+.erp-theme-light .bg-\[\#162032\],
+.erp-theme-light .bg-\[\#121c2e\],
+.erp-theme-light .bg-\[\#1e293b\],
+.erp-theme-light .bg-slate-850,
+.erp-theme-light .bg-slate-800 {
+  background-color: #f8fafc;
+}
+
+.erp-theme-light .bg-slate-800\/90,
+.erp-theme-light .bg-slate-800\/80,
+.erp-theme-light .bg-slate-800\/60,
+.erp-theme-light .bg-slate-800\/50 {
+  background-color: #f1f5f9;
+}
+
+.erp-theme-light .bg-\[\#334155\],
+.erp-theme-light .bg-slate-700 {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+
+.erp-theme-light .bg-\[\#22171d\] {
+  background-color: #fef2f2;
+}
+
+/* Inputs, selects y textareas en tema claro para distinguirse del fondo blanco de tarjeta */
+.erp-theme-light input.bg-\[\#0f172a\],
+.erp-theme-light select.bg-\[\#0f172a\],
+.erp-theme-light textarea.bg-\[\#0f172a\],
+.erp-theme-light input.bg-slate-900,
+.erp-theme-light select.bg-slate-900,
+.erp-theme-light textarea.bg-slate-900,
+.erp-theme-light input.bg-slate-950,
+.erp-theme-light select.bg-slate-950,
+.erp-theme-light textarea.bg-slate-950,
+.erp-theme-light input.bg-slate-800,
+.erp-theme-light select.bg-slate-800,
+.erp-theme-light textarea.bg-slate-800 {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.erp-theme-light input.text-emerald-400,
+.erp-theme-light select.text-emerald-400 {
+  color: #047857;
+}
+
+.erp-theme-light .placeholder-slate-500::placeholder,
+.erp-theme-light .placeholder-slate-400::placeholder {
+  color: #94a3b8;
+}
+
+/* 2. Bordes y Divisores Neutros */
+.erp-theme-light .border-slate-900,
+.erp-theme-light .border-slate-800,
+.erp-theme-light .border-slate-800\/90,
+.erp-theme-light .border-slate-800\/80,
+.erp-theme-light .border-slate-800\/60,
+.erp-theme-light .divide-slate-800 > :not(:first-child),
+.erp-theme-light .divide-slate-800\/80 > :not(:first-child),
+.erp-theme-light .divide-slate-800\/60 > :not(:first-child) {
+  border-color: #e2e8f0;
+}
+
+.erp-theme-light .border-slate-700,
+.erp-theme-light .border-slate-700\/80,
+.erp-theme-light .border-slate-700\/60,
+.erp-theme-light .border-slate-600 {
+  border-color: #cbd5e1;
+}
+
+/* 3. Textos Neutros en Tarjetas Claras */
+.erp-theme-light .text-white,
+.erp-theme-light .text-slate-100 {
+  color: #0f172a;
+}
+
+.erp-theme-light .text-slate-200 {
+  color: #1e293b;
+}
+
+.erp-theme-light .text-slate-300 {
+  color: #334155;
+}
+
+.erp-theme-light .text-slate-400 {
+  color: #64748b;
+}
+
+/* 4. Fondos y Bordes Semánticos (Badges, Alertas y Subtarjetas) */
+.erp-theme-light .bg-emerald-950,
+.erp-theme-light .bg-emerald-950\/30,
+.erp-theme-light .bg-emerald-950\/40,
+.erp-theme-light .bg-emerald-950\/50,
+.erp-theme-light .bg-emerald-950\/60,
+.erp-theme-light .bg-emerald-950\/70,
+.erp-theme-light .bg-emerald-950\/80,
+.erp-theme-light .bg-emerald-950\/90,
+.erp-theme-light .bg-emerald-900\/40,
+.erp-theme-light .bg-emerald-900\/80 {
+  background-color: #ecfdf5;
+}
+
+.erp-theme-light .border-emerald-900\/50,
+.erp-theme-light .border-emerald-900\/60,
+.erp-theme-light .border-emerald-800,
+.erp-theme-light .border-emerald-800\/40,
+.erp-theme-light .border-emerald-800\/50,
+.erp-theme-light .border-emerald-800\/60,
+.erp-theme-light .border-emerald-800\/70,
+.erp-theme-light .border-emerald-800\/80,
+.erp-theme-light .border-emerald-700,
+.erp-theme-light .border-emerald-700\/50,
+.erp-theme-light .border-emerald-700\/60,
+.erp-theme-light .border-emerald-700\/70 {
+  border-color: #a7f3d0;
+}
+
+.erp-theme-light .text-emerald-100,
+.erp-theme-light .text-emerald-200,
+.erp-theme-light .text-emerald-200\/80,
+.erp-theme-light .text-emerald-300,
+.erp-theme-light .text-emerald-300\/80 {
+  color: #065f46;
+}
+
+.erp-theme-light .text-emerald-400,
+.erp-theme-light .text-emerald-400\/80 {
+  color: #047857;
+}
+
+/* Red / Rose */
+.erp-theme-light .bg-red-950\/40,
+.erp-theme-light .bg-red-950\/50,
+.erp-theme-light .bg-red-950\/60,
+.erp-theme-light .bg-red-950\/70,
+.erp-theme-light .bg-red-950\/80,
+.erp-theme-light .bg-red-900\/40,
+.erp-theme-light .bg-red-900\/60,
+.erp-theme-light .bg-rose-950,
+.erp-theme-light .bg-rose-950\/20,
+.erp-theme-light .bg-rose-950\/30,
+.erp-theme-light .bg-rose-950\/40,
+.erp-theme-light .bg-rose-950\/60,
+.erp-theme-light .bg-rose-950\/80,
+.erp-theme-light .bg-rose-950\/90 {
+  background-color: #fef2f2;
+}
+
+.erp-theme-light .border-red-900\/60,
+.erp-theme-light .border-red-800,
+.erp-theme-light .border-red-800\/40,
+.erp-theme-light .border-red-800\/60,
+.erp-theme-light .border-red-800\/80,
+.erp-theme-light .border-red-700\/60,
+.erp-theme-light .border-rose-900\/40,
+.erp-theme-light .border-rose-900\/50,
+.erp-theme-light .border-rose-800,
+.erp-theme-light .border-rose-800\/60,
+.erp-theme-light .border-rose-800\/70,
+.erp-theme-light .border-rose-800\/80,
+.erp-theme-light .border-rose-700 {
+  border-color: #fecaca;
+}
+
+.erp-theme-light .text-red-200,
+.erp-theme-light .text-red-300,
+.erp-theme-light .text-rose-200,
+.erp-theme-light .text-rose-300 {
+  color: #991b1b;
+}
+
+.erp-theme-light .text-red-400,
+.erp-theme-light .text-rose-400,
+.erp-theme-light .text-rose-400\/80,
+.erp-theme-light .text-rose-400\/90 {
+  color: #dc2626;
+}
+
+/* Amber / Orange */
+.erp-theme-light .bg-amber-950\/20,
+.erp-theme-light .bg-amber-950\/30,
+.erp-theme-light .bg-amber-950\/40,
+.erp-theme-light .bg-amber-950\/50,
+.erp-theme-light .bg-amber-950\/60,
+.erp-theme-light .bg-amber-950\/70,
+.erp-theme-light .bg-amber-950\/80,
+.erp-theme-light .bg-amber-900\/40,
+.erp-theme-light .bg-amber-900\/60,
+.erp-theme-light .bg-orange-950\/70,
+.erp-theme-light .bg-orange-950\/80,
+.erp-theme-light .bg-orange-900\/60 {
+  background-color: #fffbeb;
+}
+
+.erp-theme-light .border-amber-900\/40,
+.erp-theme-light .border-amber-900\/50,
+.erp-theme-light .border-amber-800,
+.erp-theme-light .border-amber-800\/40,
+.erp-theme-light .border-amber-800\/50,
+.erp-theme-light .border-amber-800\/60,
+.erp-theme-light .border-amber-800\/70,
+.erp-theme-light .border-amber-800\/80,
+.erp-theme-light .border-amber-700\/60,
+.erp-theme-light .border-amber-700\/80,
+.erp-theme-light .border-orange-800\/80,
+.erp-theme-light .border-orange-700\/60 {
+  border-color: #fde68a;
+}
+
+.erp-theme-light .text-amber-200,
+.erp-theme-light .text-amber-200\/90,
+.erp-theme-light .text-amber-300,
+.erp-theme-light .text-amber-300\/80,
+.erp-theme-light .text-orange-200,
+.erp-theme-light .text-orange-300 {
+  color: #92400e;
+}
+
+.erp-theme-light .text-amber-400,
+.erp-theme-light .text-amber-400\/90,
+.erp-theme-light .text-orange-400 {
+  color: #d97706;
+}
+
+/* Blue / Sky / Cyan */
+.erp-theme-light .bg-blue-950,
+.erp-theme-light .bg-blue-950\/20,
+.erp-theme-light .bg-blue-950\/30,
+.erp-theme-light .bg-blue-950\/40,
+.erp-theme-light .bg-blue-950\/50,
+.erp-theme-light .bg-blue-950\/60,
+.erp-theme-light .bg-blue-950\/70,
+.erp-theme-light .bg-blue-950\/80,
+.erp-theme-light .bg-blue-900\/40,
+.erp-theme-light .bg-blue-900\/60,
+.erp-theme-light .bg-blue-900\/80,
+.erp-theme-light .bg-sky-950\/20,
+.erp-theme-light .bg-cyan-950\/20 {
+  background-color: #eff6ff;
+}
+
+.erp-theme-light .border-blue-900\/40,
+.erp-theme-light .border-blue-900\/50,
+.erp-theme-light .border-blue-800\/40,
+.erp-theme-light .border-blue-800\/60,
+.erp-theme-light .border-blue-800\/70,
+.erp-theme-light .border-blue-800\/80,
+.erp-theme-light .border-blue-700\/60,
+.erp-theme-light .border-sky-900\/40,
+.erp-theme-light .border-sky-800\/60,
+.erp-theme-light .border-cyan-900\/40,
+.erp-theme-light .border-cyan-800\/60 {
+  border-color: #bfdbfe;
+}
+
+.erp-theme-light .text-blue-200,
+.erp-theme-light .text-blue-200\/90,
+.erp-theme-light .text-blue-300,
+.erp-theme-light .text-sky-200,
+.erp-theme-light .text-sky-300,
+.erp-theme-light .text-cyan-200,
+.erp-theme-light .text-cyan-300 {
+  color: #1e40af;
+}
+
+.erp-theme-light .text-blue-400,
+.erp-theme-light .text-sky-400,
+.erp-theme-light .text-cyan-400 {
+  color: #2563eb;
+}
+
+/* Purple / Indigo */
+.erp-theme-light .bg-purple-950\/20,
+.erp-theme-light .bg-purple-950\/30,
+.erp-theme-light .bg-purple-950\/40,
+.erp-theme-light .bg-purple-950\/60,
+.erp-theme-light .bg-purple-950\/70,
+.erp-theme-light .bg-purple-950\/80,
+.erp-theme-light .bg-purple-900\/60,
+.erp-theme-light .bg-purple-900\/80,
+.erp-theme-light .bg-indigo-950\/20,
+.erp-theme-light .bg-indigo-950\/30 {
+  background-color: #f5f3ff;
+}
+
+.erp-theme-light .border-purple-900\/40,
+.erp-theme-light .border-purple-900\/50,
+.erp-theme-light .border-purple-800\/40,
+.erp-theme-light .border-purple-800\/60,
+.erp-theme-light .border-purple-800\/70,
+.erp-theme-light .border-purple-800\/80,
+.erp-theme-light .border-purple-700\/80,
+.erp-theme-light .border-indigo-900\/40,
+.erp-theme-light .border-indigo-800\/60,
+.erp-theme-light .border-indigo-800\/80 {
+  border-color: #ddd6fe;
+}
+
+.erp-theme-light .text-purple-200,
+.erp-theme-light .text-purple-300,
+.erp-theme-light .text-purple-300\/80,
+.erp-theme-light .text-indigo-200,
+.erp-theme-light .text-indigo-300 {
+  color: #5b21b6;
+}
+
+.erp-theme-light .text-purple-400,
+.erp-theme-light .text-indigo-400 {
+  color: #7c3aed;
+}
+
+/* Teal */
+.erp-theme-light .bg-teal-950\/30,
+.erp-theme-light .bg-teal-950\/60 {
+  background-color: #f0fdfa;
+}
+
+.erp-theme-light .border-teal-800\/60,
+.erp-theme-light .border-teal-800\/80 {
+  border-color: #99f6e4;
+}
+
+.erp-theme-light .text-teal-300 {
+  color: #115e59;
+}
+
+.erp-theme-light .text-teal-400 {
+  color: #0d9488;
+}
+
+/* 5. Gradientes Neutros / Paneles que deben verse Claros */
+.erp-theme-light .from-emerald-950\/40,
+.erp-theme-light .from-emerald-950\/60,
+.erp-theme-light .from-emerald-950\/80 {
+  --tw-gradient-from: #ecfdf5;
+}
+
+.erp-theme-light .via-slate-900 {
+  --tw-gradient-via: #ffffff;
+}
+
+.erp-theme-light .to-slate-900,
+.erp-theme-light .to-slate-950 {
+  --tw-gradient-to: #f8fafc;
+}
+
+.erp-theme-light .to-emerald-950\/50 {
+  --tw-gradient-to: #d1fae5;
+}
+
+/* 6. Estados Hover en Modo Claro */
+.erp-theme-light .hover\:bg-slate-800:hover,
+.erp-theme-light .hover\:bg-slate-800\/40:hover,
+.erp-theme-light .hover\:bg-slate-800\/50:hover,
+.erp-theme-light .hover\:bg-slate-800\/60:hover,
+.erp-theme-light .hover\:bg-slate-800\/80:hover,
+.erp-theme-light .hover\:bg-slate-850:hover,
+.erp-theme-light .hover\:bg-slate-850\/60:hover,
+.erp-theme-light .hover\:bg-\[\#131d33\]:hover,
+.erp-theme-light .hover\:bg-\[\#1b273d\]:hover,
+.erp-theme-light .hover\:bg-\[\#1e293b\]:hover {
+  background-color: #f1f5f9;
+}
+
+.erp-theme-light .hover\:bg-slate-700:hover,
+.erp-theme-light .hover\:bg-slate-600:hover,
+.erp-theme-light .hover\:bg-\[\#334155\]:hover {
+  background-color: #cbd5e1;
+}
+
+.erp-theme-light .hover\:text-white:hover,
+.erp-theme-light .hover\:text-slate-200:hover,
+.erp-theme-light .hover\:text-slate-300:hover {
+  color: #0f172a;
+}
+
+.erp-theme-light .hover\:bg-emerald-900\/40:hover,
+.erp-theme-light .hover\:bg-emerald-900\/60:hover,
+.erp-theme-light .hover\:bg-emerald-900\/80:hover,
+.erp-theme-light .hover\:bg-emerald-950\/80:hover {
+  background-color: #d1fae5;
+}
+
+.erp-theme-light .hover\:bg-red-900\/60:hover,
+.erp-theme-light .hover\:bg-red-950\/60:hover,
+.erp-theme-light .hover\:bg-red-950\/80:hover,
+.erp-theme-light .hover\:bg-rose-950\/30:hover,
+.erp-theme-light .hover\:bg-rose-950\/40:hover {
+  background-color: #fee2e2;
+}
+
+.erp-theme-light .hover\:bg-amber-900\/40:hover,
+.erp-theme-light .hover\:bg-amber-950\/30:hover {
+  background-color: #fef3c7;
+}
+
+.erp-theme-light .hover\:bg-blue-900\/40:hover,
+.erp-theme-light .hover\:bg-blue-900\/60:hover,
+.erp-theme-light .hover\:bg-blue-950\/30:hover,
+.erp-theme-light .hover\:bg-sky-950\/30:hover,
+.erp-theme-light .hover\:bg-cyan-950\/30:hover {
+  background-color: #dbeafe;
+}
+
+.erp-theme-light .hover\:bg-purple-900\/40:hover,
+.erp-theme-light .hover\:bg-purple-900\/60:hover,
+.erp-theme-light .hover\:bg-purple-950\/30:hover,
+.erp-theme-light .hover\:bg-indigo-950\/30:hover {
+  background-color: #ede9fe;
+}
+
+/* ============================================================================
+   7. PRESERVACIÓN DE ELEMENTOS SÓLIDOS, HEADER INSTITUCIONAL Y BANNERS HERO
+   Asegura texto blanco y contraste intacto en botones de acción y cabeceras
+   ============================================================================ */
+.erp-theme-light header .bg-slate-800,
+.erp-theme-light header .bg-slate-800\/60 {
+  background-color: rgba(15, 23, 42, 0.45);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.erp-theme-light header .text-slate-400 {
+  color: #cbd5e1;
+}
+
+.erp-theme-light header .text-slate-300 {
+  color: #e2e8f0;
+}
+
+.erp-theme-light header .text-slate-200 {
+  color: #f1f5f9;
+}
+
+.erp-theme-light header .text-amber-300 {
+  color: #fcd34d;
+}
+
+.erp-theme-light header .text-purple-300 {
+  color: #d8b4fe;
+}
+
+.erp-theme-light header .text-blue-300 {
+  color: #93c5fd;
+}
+
+.erp-theme-light header .text-red-300 {
+  color: #fca5a5;
+}
+
+.erp-theme-light header .bg-purple-900\/80 {
+  background-color: rgba(88, 28, 135, 0.8);
+}
+
+.erp-theme-light header .bg-blue-900\/80 {
+  background-color: rgba(30, 58, 138, 0.8);
+}
+
+.erp-theme-light header .text-emerald-100,
+.erp-theme-light header .text-emerald-100\/70,
+.erp-theme-light header .text-emerald-300 {
+  color: #d1fae5;
+}
+
+.erp-theme-light header .hover\:text-white:hover {
+  color: #ffffff;
+}
+
+.erp-theme-light header .hover\:bg-slate-800:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.erp-theme-light :is(
+  header,
+  .erp-keep-dark,
+  .bg-\[\#006837\],
+  .bg-\[\#004725\],
+  .bg-\[\#00522c\],
+  .bg-\[\#005930\],
+  .bg-\[\#012b18\],
+  .bg-\[\#cf152b\],
+  .bg-\[\#b30e20\],
+  .bg-\[\#b01023\],
+  .bg-\[\#25D366\],
+  .bg-\[\#20bd5a\],
+  .bg-emerald-500,
+  .bg-emerald-600,
+  .bg-emerald-700,
+  .bg-emerald-800,
+  .bg-red-500,
+  .bg-red-600,
+  .bg-red-700,
+  .bg-rose-500,
+  .bg-rose-600,
+  .bg-rose-700,
+  .bg-blue-500,
+  .bg-blue-600,
+  .bg-blue-700,
+  .bg-amber-600,
+  .bg-amber-700,
+  .bg-orange-600,
+  .bg-purple-600,
+  .bg-purple-700,
+  .bg-indigo-600,
+  .bg-teal-600,
+  .bg-teal-700,
+  .from-emerald-600,
+  .from-emerald-700,
+  .from-emerald-800,
+  .from-red-600,
+  .from-red-900,
+  .from-amber-600,
+  .from-purple-950,
+  .from-\[\#064e3b\],
+  .from-\[\#070b14\],
+  .from-\[\#0b1120\],
+  .from-slate-900.via-slate-800
+),
+.erp-theme-light :is(
+  header,
+  .erp-keep-dark,
+  .bg-\[\#006837\],
+  .bg-\[\#004725\],
+  .bg-\[\#00522c\],
+  .bg-\[\#005930\],
+  .bg-\[\#012b18\],
+  .bg-\[\#cf152b\],
+  .bg-\[\#b30e20\],
+  .bg-\[\#b01023\],
+  .bg-\[\#25D366\],
+  .bg-\[\#20bd5a\],
+  .bg-emerald-500,
+  .bg-emerald-600,
+  .bg-emerald-700,
+  .bg-emerald-800,
+  .bg-red-500,
+  .bg-red-600,
+  .bg-red-700,
+  .bg-rose-500,
+  .bg-rose-600,
+  .bg-rose-700,
+  .bg-blue-500,
+  .bg-blue-600,
+  .bg-blue-700,
+  .bg-amber-600,
+  .bg-amber-700,
+  .bg-orange-600,
+  .bg-purple-600,
+  .bg-purple-700,
+  .bg-indigo-600,
+  .bg-teal-600,
+  .bg-teal-700,
+  .from-emerald-600,
+  .from-emerald-700,
+  .from-emerald-800,
+  .from-red-600,
+  .from-red-900,
+  .from-amber-600,
+  .from-purple-950,
+  .from-\[\#064e3b\],
+  .from-\[\#070b14\],
+  .from-\[\#0b1120\],
+  .from-slate-900.via-slate-800
+) :is(.text-white, .text-slate-100, .text-emerald-100, .text-emerald-200) {
+  color: #ffffff;
+}
+
+/* Textos secundarios dentro de Hero Cards oscuras/vibrantes preservadas */
+.erp-theme-light :is(.from-\[\#070b14\], .from-\[\#0b1120\], .from-purple-950, .from-slate-900.via-slate-800) .text-slate-300 {
+  color: #cbd5e1;
+}
+.erp-theme-light :is(.from-\[\#070b14\], .from-\[\#0b1120\], .from-purple-950, .from-slate-900.via-slate-800) .text-slate-400 {
+  color: #94a3b8;
+}
+.erp-theme-light :is(.from-\[\#070b14\], .from-\[\#0b1120\], .from-\[\#064e3b\]) .text-emerald-300 {
+  color: #6ee7b7;
+}
+.erp-theme-light :is(.from-\[\#070b14\], .from-\[\#0b1120\], .from-\[\#064e3b\]) .text-emerald-400 {
+  color: #34d399;
+}
+.erp-theme-light :is(.from-emerald-700, .from-emerald-800, .from-\[\#064e3b\]) .text-emerald-200 {
+  color: #a7f3d0;
+}
+.erp-theme-light .from-emerald-700 .bg-\[\#090d16\]\/70 .text-emerald-300 {
+  color: #047857;
+}
+.erp-theme-light .from-emerald-700 .bg-\[\#090d16\]\/70 input {
+  color: #047857;
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+/* Corrección puntual para badges de tarjeta BCV / hero cards con text-emerald-100 */
+.erp-theme-light .from-slate-900.via-slate-800 {
+  --tw-gradient-via: #1e293b;
+}
+
+/* Botones activos en Sidebar y hover de links */
+.erp-theme-light aside button.bg-\[\#006837\]:hover,
+.erp-theme-light button.bg-emerald-600:hover,
+.erp-theme-light a.bg-\[\#cf152b\]:hover {
+  color: #ffffff;
+}
