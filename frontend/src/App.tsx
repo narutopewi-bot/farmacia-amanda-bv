@@ -688,6 +688,7 @@ export function App() {
                     customers={customers}
                     employees={employees}
                     settings={settings}
+                    currentUser={currentUser}
                     onRefresh={fetchAllData}
                     onSaleComplete={(_sale, _printMode = 'fiscal') => {
                       fetchAllData();
@@ -747,6 +748,7 @@ export function App() {
                 {activeTab === 'employees' && (
                   <EmployeesView
                     employees={employees}
+                    currentUser={currentUser}
                     onRefresh={fetchAllData}
                   />
                 )}

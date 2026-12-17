@@ -79,6 +79,8 @@ export interface Employee {
   username: string;
   pin: string;
   permissions?: string[];
+  sales_count?: number;
+  open_cajas_count?: number;
 }
 
 export interface Warehouse {

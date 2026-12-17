@@ -31,6 +31,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
         saleId: sale.id,
         port: printerPort,
         model: settings?.fiscal_printer_model || 'ACLAS PP9 - PLUS',
+        cashierName: sale.employee_name || '',
         client: {
           name: sale.customer_name || 'CONSUMIDOR FINAL',
           ci: sale.customer_id_number || 'V-00000000',

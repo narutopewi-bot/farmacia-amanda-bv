@@ -34,6 +34,7 @@ interface PosViewProps {
   customers: Customer[];
   employees: Employee[];
   settings: Settings;
+  currentUser?: Employee | null;
   onUpdateExchangeRate?: (rate: number) => Promise<void>;
   onSaleComplete: (sale: Sale, printMode?: 'fiscal' | 'thermal') => void;
   onRefresh?: () => void;
@@ -49,6 +50,7 @@ export const PosView: React.FC<PosViewProps> = ({
   customers,
   employees,
   settings,
+  currentUser,
   onSaleComplete,
   onRefresh
 }) => {
@@ -56,8 +58,17 @@ export const PosView: React.FC<PosViewProps> = ({
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number>(1);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number>(1);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number>(() => currentUser?.id || employees[0]?.id || 1);
   const [discount, setDiscount] = useState<string>('0');
+
+  useEffect(() => {
+    if (currentUser?.id) {
+      setSelectedEmployeeId(currentUser.id);
+    } else if (employees.length > 0 && !employees.some(e => e.id === selectedEmployeeId)) {
+      const firstActive = employees.find(e => e.active !== 0) || employees[0];
+      if (firstActive) setSelectedEmployeeId(firstActive.id);
+    }
+  }, [currentUser?.id, employees]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -211,7 +222,7 @@ export const PosView: React.FC<PosViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reason: voidReason || 'Devolución de mercancía',
-          employeeId: employees[0]?.id || 1
+          employeeId: currentUser?.id || selectedEmployeeId || employees[0]?.id || 1
         })
       });
       let data: any = null;
@@ -246,6 +257,7 @@ export const PosView: React.FC<PosViewProps> = ({
           total: Number(voidedSale.total || 0) * effectiveRate,
           exchangeRate: effectiveRate,
           isConvertedToVes: true,
+          cashierName: voidedSale.employee_name || currentUser?.name || '',
           reason: voidReason || 'DEVOLUCION DE MERCANCIA'
         };
 
@@ -1137,11 +1149,15 @@ export const PosView: React.FC<PosViewProps> = ({
         const effectiveRate = Number(fullSale.exchange_rate || rate || 889.58);
         const printerPort = settings?.fiscal_printer_port || 'USB';
 
+        const selectedEmp = employees.find(e => e.id === selectedEmployeeId);
+        const resolvedCashierName = fullSale.employee_name || selectedEmp?.name || currentUser?.name || '';
+
         const fiscalPayload = {
           receiptNumber: fullSale.invoice_number || fullSale.id,
           saleId: fullSale.id,
           port: printerPort,
           model: settings?.fiscal_printer_model || 'ACLAS PP9 - PLUS',
+          cashierName: resolvedCashierName,
           client: {
             name: selectedCustomer?.name || 'CONSUMIDOR FINAL',
             ci: selectedCustomer?.id_number || 'V-00000000',
@@ -1876,6 +1892,21 @@ export const PosView: React.FC<PosViewProps> = ({
                     <span>+ Registrar / Cambiar</span>
                   </button>
                   <span>&bull; Tasa BCV: <strong className="text-amber-400 font-mono">{rate.toFixed(2)} Bs./$</strong></span>
+                  <span className="inline-flex items-center gap-1">
+                    &bull; Atiende:
+                    <select
+                      value={selectedEmployeeId}
+                      onChange={e => setSelectedEmployeeId(Number(e.target.value))}
+                      className="bg-[#0f172a] border border-slate-700 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-emerald-300 focus:ring-1 focus:ring-emerald-500 cursor-pointer"
+                    >
+                      {(employees.filter(e => e.active !== 0).length > 0
+                        ? employees.filter(e => e.active !== 0)
+                        : employees
+                      ).map(emp => (
+                        <option key={emp.id} value={emp.id}>{emp.name}</option>
+                      ))}
+                    </select>
+                  </span>
                 </div>
               </div>
               <button

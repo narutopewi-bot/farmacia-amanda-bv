@@ -361,6 +361,9 @@ def build_thermal_escpos(payload):
     b.extend(format_row_escpos(f"{doc_title}:", f"#{rcpt}", width).encode("latin1") + b"\n")
     if td.get("showDate", True):
         b.extend(format_row_escpos("FECHA:", now_str, width).encode("latin1") + b"\n")
+    cashier_name = str(payload.get("cashierName") or payload.get("employeeName") or "").strip()
+    if cashier_name:
+        b.extend(format_row_escpos("ATENDIDO POR:", cashier_name[:width - 14], width).encode("latin1", "replace") + b"\n")
     
     if td.get("showClient", True):
         client = payload.get("client") or {}

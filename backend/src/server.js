@@ -324,13 +324,17 @@ app.post('/api/sales/:id/void', (req, res) => {
       if (it.batch_id) {
         updateBatchStock.run(it.quantity, it.batch_id);
       }
+      const requestedVoidEmpId = employeeId || sale.employee_id;
+      const validVoidEmpId = requestedVoidEmpId
+        ? (db.prepare('SELECT id FROM employees WHERE id = ?').get(requestedVoidEmpId)?.id || null)
+        : null;
       insertStockMovement.run(
         it.product_id,
         it.batch_id || null,
         it.quantity,
         `Anulación de Venta #${sale.invoice_number || saleId}: ${reason || 'Devolución de cliente'}`,
         sale.invoice_number || `FAC-${saleId}`,
-        employeeId || sale.employee_id || 1
+        validVoidEmpId
       );
     }
 
@@ -1200,16 +1204,26 @@ app.post('/api/sales', async (req, res) => {
       payments.some(p => classifyPaymentMethod(p.payment_method) === 'credito')
     ) ? 1 : 0;
 
+    // Resolve valid attending employee and snapshot name so historical invoices survive employee deletion
+    let empRow = employee_id
+      ? db.prepare('SELECT id, name FROM employees WHERE id = ?').get(employee_id)
+      : null;
+    if (!empRow) {
+      empRow = db.prepare('SELECT id, name FROM employees WHERE active = 1 ORDER BY id ASC LIMIT 1').get() || null;
+    }
+    const validEmployeeId = empRow ? empRow.id : null;
+    const employeeNameSnapshot = empRow ? empRow.name : (req.body.employee_name || 'Cajero de Turno');
+
     // Insert sale record
     const saleRes = db.prepare(`
       INSERT INTO sales (
-        invoice_number, customer_id, employee_id, cash_register_id,
+        invoice_number, customer_id, employee_id, employee_name_snapshot, cash_register_id,
         sale_type, payment_method, subtotal, discount, tax, total,
         amount_paid, change_given, is_credit, notes,
         exchange_rate, total_bs, change_currency, change_amount
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      invoiceNumber, customer_id || 1, employee_id || 1, cashRegisterId,
+      invoiceNumber, customer_id || 1, validEmployeeId, employeeNameSnapshot, cashRegisterId,
       sale_type, primaryPaymentMethod, subtotal, discount, tax, total,
       totalPaidUsd, changeGivenUsd, isCredit, notes || '',
       rate, totalBs, change_currency, finalChangeAmount
@@ -1263,7 +1277,7 @@ app.post('/api/sales', async (req, res) => {
         db.prepare(`
           INSERT INTO stock_movements (product_id, batch_id, type, quantity, reason, reference_id, employee_id)
           VALUES (?, ?, 'SALE', ?, 'Venta mostrador POS', ?, ?)
-        `).run(item.product_id, batch.id, -take, invoiceNumber, employee_id || 1);
+        `).run(item.product_id, batch.id, -take, invoiceNumber, validEmployeeId);
 
         qtyNeeded -= take;
       }
@@ -1357,7 +1371,7 @@ function attachSalePayments(salesRows = []) {
 app.get('/api/sales', (req, res) => {
   try {
     const sales = db.prepare(`
-      SELECT s.*, c.name as customer_name, e.name as employee_name
+      SELECT s.*, c.name as customer_name, COALESCE(NULLIF(e.name, ''), s.employee_name_snapshot) as employee_name
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
       LEFT JOIN employees e ON s.employee_id = e.id
@@ -1375,7 +1389,7 @@ app.get('/api/sales/:id', (req, res) => {
   try {
     const sale = db.prepare(`
       SELECT s.*, c.name as customer_name, c.id_number as customer_id_number, c.phone as customer_phone,
-             e.name as employee_name
+             COALESCE(NULLIF(e.name, ''), s.employee_name_snapshot) as employee_name
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
       LEFT JOIN employees e ON s.employee_id = e.id
@@ -1865,7 +1879,13 @@ app.get('/api/auth/staff', (req, res) => {
 });
 app.get('/api/employees', (req, res) => {
   try {
-    const employees = db.prepare(`SELECT * FROM employees ORDER BY name ASC`).all();
+    const employees = db.prepare(`
+      SELECT e.*,
+        (SELECT COUNT(*) FROM sales s WHERE s.employee_id = e.id) as sales_count,
+        (SELECT COUNT(*) FROM cash_registers cr WHERE cr.employee_id = e.id AND cr.status = 'OPEN') as open_cajas_count
+      FROM employees e
+      ORDER BY e.name ASC
+    `).all();
     const parsed = employees.map(emp => {
       let perms = [];
       try {
@@ -1883,13 +1903,38 @@ app.get('/api/employees', (req, res) => {
 
 app.post('/api/employees', (req, res) => {
   try {
-    const { name, id_number, phone, role, shift, username, pin, permissions } = req.body;
+    const name = String(req.body.name || '').trim();
+    const id_number = String(req.body.id_number || '').trim();
+    const phone = String(req.body.phone || '').trim();
+    const role = String(req.body.role || 'CAJERO').trim().toUpperCase();
+    const shift = String(req.body.shift || 'Mañana').trim();
+    const username = String(req.body.username || '').trim().toLowerCase();
+    const pin = String(req.body.pin || '1234').trim();
+    const active = req.body.active !== undefined ? (req.body.active ? 1 : 0) : 1;
+    const { permissions } = req.body;
+
+    if (!name || !id_number || !username) {
+      return res.status(400).json({ error: 'Nombre, cédula y usuario son obligatorios.' });
+    }
+    if (pin.length < 4) {
+      return res.status(400).json({ error: 'El PIN o contraseña debe tener al menos 4 caracteres o dígitos.' });
+    }
+
+    const dupUser = db.prepare('SELECT id FROM employees WHERE LOWER(username) = ?').get(username);
+    if (dupUser) {
+      return res.status(400).json({ error: `Ya existe un empleado con el usuario "@${username}".` });
+    }
+    const dupId = db.prepare('SELECT id FROM employees WHERE LOWER(id_number) = LOWER(?)').get(id_number);
+    if (dupId) {
+      return res.status(400).json({ error: `Ya existe un empleado registrado con la cédula "${id_number}".` });
+    }
+
     const permsJson = Array.isArray(permissions) ? JSON.stringify(permissions) : '[]';
     const result = db.prepare(`
-      INSERT INTO employees (name, id_number, phone, role, shift, username, pin, permissions)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(name, id_number, phone || '', role, shift || 'Mañana', username, pin || '1234', permsJson);
-    res.status(201).json({ id: result.lastInsertRowid, success: true });
+      INSERT INTO employees (name, id_number, phone, role, shift, active, username, pin, permissions)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(name, id_number, phone, role, shift, active, username, pin, permsJson);
+    res.status(201).json({ id: result.lastInsertRowid, success: true, message: 'Empleado registrado exitosamente.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1897,27 +1942,162 @@ app.post('/api/employees', (req, res) => {
 
 app.put('/api/employees/:id', (req, res) => {
   try {
-    const { name, id_number, phone, role, shift, username, pin, active, permissions } = req.body;
-    const permsJson = permissions !== undefined 
-      ? (Array.isArray(permissions) ? JSON.stringify(permissions) : String(permissions))
-      : undefined;
-
-    if (permsJson !== undefined) {
-      db.prepare(`
-        UPDATE employees SET
-          name = ?, id_number = ?, phone = ?, role = ?, shift = ?,
-          username = ?, pin = ?, active = ?, permissions = ?
-        WHERE id = ?
-      `).run(name, id_number, phone, role, shift, username, pin, active !== undefined ? (active ? 1 : 0) : 1, permsJson, req.params.id);
-    } else {
-      db.prepare(`
-        UPDATE employees SET
-          name = ?, id_number = ?, phone = ?, role = ?, shift = ?,
-          username = ?, pin = ?, active = ?
-        WHERE id = ?
-      `).run(name, id_number, phone, role, shift, username, pin, active !== undefined ? (active ? 1 : 0) : 1, req.params.id);
+    const empId = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Empleado no encontrado.' });
     }
-    res.json({ success: true });
+
+    const name = req.body.name !== undefined ? String(req.body.name).trim() : existing.name;
+    const id_number = req.body.id_number !== undefined ? String(req.body.id_number).trim() : existing.id_number;
+    const phone = req.body.phone !== undefined ? String(req.body.phone || '').trim() : existing.phone;
+    const role = req.body.role !== undefined ? String(req.body.role).trim().toUpperCase() : existing.role;
+    const shift = req.body.shift !== undefined ? String(req.body.shift || 'Mañana').trim() : existing.shift;
+    const username = req.body.username !== undefined ? String(req.body.username).trim().toLowerCase() : existing.username;
+    const nextActive = req.body.active !== undefined ? (req.body.active ? 1 : 0) : existing.active;
+    const rawPin = req.body.pin !== undefined && req.body.pin !== null ? String(req.body.pin).trim() : '';
+    const nextPin = rawPin !== '' ? rawPin : existing.pin;
+
+    if (!name || !id_number || !username) {
+      return res.status(400).json({ error: 'Nombre, cédula y usuario son obligatorios.' });
+    }
+    if (!nextPin || nextPin.length < 4) {
+      return res.status(400).json({ error: 'El PIN o contraseña debe tener al menos 4 caracteres o dígitos.' });
+    }
+
+    const dupUser = db.prepare('SELECT id FROM employees WHERE LOWER(username) = ? AND id != ?').get(username, empId);
+    if (dupUser) {
+      return res.status(400).json({ error: `El usuario "@${username}" ya pertenece a otro trabajador.` });
+    }
+    const dupId = db.prepare('SELECT id FROM employees WHERE LOWER(id_number) = LOWER(?) AND id != ?').get(id_number, empId);
+    if (dupId) {
+      return res.status(400).json({ error: `La cédula "${id_number}" ya pertenece a otro trabajador.` });
+    }
+
+    // Impedir dejar el sistema sin ningún Administrador activo
+    if (existing.role === 'ADMIN' && existing.active === 1 && (role !== 'ADMIN' || nextActive === 0)) {
+      const otherAdmins = db.prepare(`SELECT COUNT(*) as total FROM employees WHERE role = 'ADMIN' AND active = 1 AND id != ?`).get(empId);
+      if (!otherAdmins || otherAdmins.total === 0) {
+        return res.status(400).json({ error: 'No puedes desactivar o degradar al único Administrador activo del sistema.' });
+      }
+    }
+
+    const { permissions } = req.body;
+    const permsJson = permissions !== undefined
+      ? (Array.isArray(permissions) ? JSON.stringify(permissions) : String(permissions))
+      : existing.permissions;
+
+    db.prepare(`
+      UPDATE employees SET
+        name = ?, id_number = ?, phone = ?, role = ?, shift = ?,
+        username = ?, pin = ?, active = ?, permissions = ?
+      WHERE id = ?
+    `).run(name, id_number, phone, role, shift, username, nextPin, nextActive, permsJson, empId);
+
+    res.json({ success: true, message: 'Datos del empleado actualizados correctamente.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/employees/:id/status', (req, res) => {
+  try {
+    const empId = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Empleado no encontrado.' });
+    }
+
+    const currentUserId = Number(req.body?.currentUserId || req.query?.currentUserId || 0);
+    const nextActive = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : (existing.active ? 0 : 1);
+
+    if (nextActive === 0 && currentUserId && currentUserId === empId) {
+      return res.status(400).json({ error: 'No puedes suspender tu propio usuario mientras tienes la sesión abierta.' });
+    }
+    if (nextActive === 0 && existing.role === 'ADMIN') {
+      const otherAdmins = db.prepare(`SELECT COUNT(*) as total FROM employees WHERE role = 'ADMIN' AND active = 1 AND id != ?`).get(empId);
+      if (!otherAdmins || otherAdmins.total === 0) {
+        return res.status(400).json({ error: 'No puedes desactivar al único Administrador activo del sistema.' });
+      }
+    }
+
+    db.prepare('UPDATE employees SET active = ? WHERE id = ?').run(nextActive, empId);
+    res.json({
+      success: true,
+      active: nextActive,
+      message: nextActive ? `Empleado "${existing.name}" activado.` : `Empleado "${existing.name}" suspendido temporalmente.`
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/employees/:id', (req, res) => {
+  try {
+    const empId = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Empleado no encontrado.' });
+    }
+
+    const currentUserId = Number(req.body?.currentUserId || req.query?.currentUserId || 0);
+    if (currentUserId && currentUserId === empId) {
+      return res.status(400).json({ error: 'No puedes eliminar el usuario con el que tienes la sesión iniciada.' });
+    }
+
+    if (existing.role === 'ADMIN' && existing.active === 1) {
+      const otherAdmins = db.prepare(`SELECT COUNT(*) as total FROM employees WHERE role = 'ADMIN' AND active = 1 AND id != ?`).get(empId);
+      if (!otherAdmins || otherAdmins.total === 0) {
+        return res.status(400).json({ error: 'No puedes eliminar al único Administrador activo del sistema.' });
+      }
+    }
+
+    const openCaja = db.prepare(`SELECT id, nombre_caja FROM cash_registers WHERE employee_id = ? AND status = 'OPEN' LIMIT 1`).get(empId);
+    if (openCaja) {
+      return res.status(400).json({
+        error: `Este empleado tiene la caja "${openCaja.nombre_caja || 'Activa'}" abierta. Cierra el turno de caja antes de eliminarlo.`
+      });
+    }
+
+    const deleteTx = db.transaction(() => {
+      // Preservar nombres históricos en ventas y turnos antes de desvincular FK
+      db.prepare(`
+        UPDATE sales
+        SET employee_name_snapshot = COALESCE(NULLIF(employee_name_snapshot, ''), ?),
+            employee_id = NULL
+        WHERE employee_id = ?
+      `).run(existing.name, empId);
+
+      db.prepare(`
+        UPDATE cash_registers
+        SET usuario_apertura_nombre = COALESCE(NULLIF(usuario_apertura_nombre, ''), ?),
+            employee_id = NULL
+        WHERE employee_id = ?
+      `).run(existing.name, empId);
+
+      db.prepare(`UPDATE cash_registers SET usuario_cierre_id = NULL WHERE usuario_cierre_id = ?`).run(empId);
+      db.prepare(`UPDATE cash_movements SET employee_id = NULL WHERE employee_id = ?`).run(empId);
+      db.prepare(`UPDATE purchases SET employee_id = NULL WHERE employee_id = ?`).run(empId);
+      db.prepare(`UPDATE credit_payments SET employee_id = NULL WHERE employee_id = ?`).run(empId);
+      db.prepare(`UPDATE stock_movements SET employee_id = NULL WHERE employee_id = ?`).run(empId);
+      try {
+        db.prepare(`
+          UPDATE online_orders
+          SET processed_by_name = COALESCE(NULLIF(processed_by_name, ''), ?),
+              processed_by_employee_id = NULL
+          WHERE processed_by_employee_id = ?
+        `).run(existing.name, empId);
+      } catch (e) {}
+
+      db.prepare('DELETE FROM employees WHERE id = ?').run(empId);
+    });
+
+    deleteTx();
+
+    res.json({
+      success: true,
+      message: `Empleado "${existing.name}" eliminado correctamente. Su historial de facturas conserva su nombre.`
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3111,7 +3291,7 @@ app.get('/api/reports/sales-detailed', (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     let query = `
-      SELECT s.*, c.name as customer_name, e.name as employee_name
+      SELECT s.*, c.name as customer_name, COALESCE(NULLIF(e.name, ''), s.employee_name_snapshot) as employee_name
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
       LEFT JOIN employees e ON s.employee_id = e.id
@@ -3462,7 +3642,7 @@ app.get('/api/reports/financial', (req, res) => {
         s.subtotal, s.discount, s.tax, s.total, s.total_bs, s.exchange_rate,
         s.status, s.fiscal_invoice_number, s.fiscal_serial, s.void_reason, s.credit_note_number, s.voided_at,
         c.name as customer_name, c.id_number as customer_id_number,
-        e.name as employee_name
+        COALESCE(NULLIF(e.name, ''), s.employee_name_snapshot) as employee_name
       FROM sales s
       LEFT JOIN customers c ON s.customer_id = c.id
       LEFT JOIN employees e ON s.employee_id = e.id

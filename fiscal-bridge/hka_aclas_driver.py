@@ -706,10 +706,19 @@ class HkaAclasDriver:
             c_rif = "V" + c_rif
 
         c_name = str(client.get("name", "CLIENTE MOSTRADOR")).strip()
-        c_name = unicodedata.normalize('NFKD', c_name).encode('ASCII', 'ignore').decode('ASCII').upper()[:36]
+        c_name = unicodedata.normalize('NFKD', c_name).encode('ASCII', 'ignore').decode('ASCII').upper()[:34]
 
         c_addr = str(client.get("address", "")).strip()
-        c_addr = unicodedata.normalize('NFKD', c_addr).encode('ASCII', 'ignore').decode('ASCII')[:36]
+        c_addr = unicodedata.normalize('NFKD', c_addr).encode('ASCII', 'ignore').decode('ASCII')[:40]
+
+        raw_cashier = str(
+            payload.get("cashierName")
+            or payload.get("cashier")
+            or payload.get("attendant")
+            or payload.get("employeeName")
+            or ""
+        ).strip()
+        cashier_clean = unicodedata.normalize('NFKD', raw_cashier).encode('ASCII', 'ignore').decode('ASCII').upper()[:26]
 
         ok, msg = self.send_cmd(f"iR*{c_rif}", wait_sec=0.1)
         if not ok:
@@ -719,8 +728,14 @@ class HkaAclasDriver:
         if not ok:
             return {"success": False, "error": f"Fallo en comando de Razón Social: {msg}"}
 
+        next_info_idx = 1
         if c_addr:
-            self.send_cmd(f"i01{c_addr}", wait_sec=0.1)
+            self.send_cmd(f"i{next_info_idx:02d}{c_addr}", wait_sec=0.1)
+            next_info_idx += 1
+
+        if cashier_clean:
+            cashier_line = f"ATENDIDO POR: {cashier_clean}"[:40]
+            self.send_cmd(f"i{next_info_idx:02d}{cashier_line}", wait_sec=0.1)
 
         # 2. Enviar Artículos / Ítems
         # Formato: [CMD][Precio: 10 chars][Cantidad: 8 chars][Descripción: hasta 20 chars]
@@ -880,7 +895,7 @@ class HkaAclasDriver:
             c_rif = "V" + c_rif
 
         c_name = str(client.get("name", "CLIENTE MOSTRADOR")).strip()
-        c_name = unicodedata.normalize('NFKD', c_name).encode('ASCII', 'ignore').decode('ASCII').upper()[:36]
+        c_name = unicodedata.normalize('NFKD', c_name).encode('ASCII', 'ignore').decode('ASCII').upper()[:34]
         if not c_name:
             c_name = "CLIENTE MOSTRADOR"
 
@@ -904,11 +919,24 @@ class HkaAclasDriver:
         if not ok:
             return {"success": False, "error": f"Fallo en comando de Fecha Factura Afectada (iD*{orig_date}): {msg}"}
 
+        next_nc_idx = 1
         reason = str(payload.get("reason") or "").strip()
         if reason:
-            reason_clean = unicodedata.normalize('NFKD', reason).encode('ASCII', 'ignore').decode('ASCII').upper()[:26]
+            reason_clean = unicodedata.normalize('NFKD', reason).encode('ASCII', 'ignore').decode('ASCII').upper()[:32]
             if reason_clean:
-                self.send_cmd(f"i01MOTIVO: {reason_clean}", wait_sec=0.1)
+                self.send_cmd(f"i{next_nc_idx:02d}{f'MOTIVO: {reason_clean}'[:40]}", wait_sec=0.1)
+                next_nc_idx += 1
+
+        raw_cashier = str(
+            payload.get("cashierName")
+            or payload.get("cashier")
+            or payload.get("attendant")
+            or payload.get("employeeName")
+            or ""
+        ).strip()
+        cashier_clean = unicodedata.normalize('NFKD', raw_cashier).encode('ASCII', 'ignore').decode('ASCII').upper()[:26]
+        if cashier_clean:
+            self.send_cmd(f"i{next_nc_idx:02d}{f'ATENDIDO POR: {cashier_clean}'[:40]}", wait_sec=0.1)
 
         # 2. Enviar Ítems de Nota de Crédito (d0, d1, d2, d3)
         has_taxed_items = any((float(it.get("taxPercentage") or 0) > 0) for it in items)

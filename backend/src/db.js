@@ -319,6 +319,17 @@ export function initDatabase() {
   try { db.exec("ALTER TABLE sales ADD COLUMN credit_note_number TEXT"); } catch(e){}
   try { db.exec("ALTER TABLE sales ADD COLUMN credit_note_serial TEXT"); } catch(e){}
   try { db.exec("ALTER TABLE sales ADD COLUMN voided_at DATETIME"); } catch(e){}
+  try { db.exec("ALTER TABLE sales ADD COLUMN employee_name_snapshot TEXT"); } catch(e){}
+  try {
+    db.exec(`
+      UPDATE sales
+      SET employee_name_snapshot = (
+        SELECT name FROM employees WHERE employees.id = sales.employee_id
+      )
+      WHERE employee_id IS NOT NULL
+        AND (employee_name_snapshot IS NULL OR employee_name_snapshot = '')
+    `);
+  } catch(e){}
 
   // Products IVA and profit margin columns migration
   try { db.exec("ALTER TABLE products ADD COLUMN has_iva INTEGER DEFAULT 0"); } catch(e){}

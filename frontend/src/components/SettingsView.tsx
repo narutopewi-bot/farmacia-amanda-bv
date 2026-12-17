@@ -154,6 +154,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     const emp = employees.find(e => e.id === selectedEmployeeId);
+    if (!emp) {
+      const fallbackId = currentUser?.id || employees[0]?.id;
+      if (fallbackId && fallbackId !== selectedEmployeeId) {
+        setSelectedEmployeeId(fallbackId);
+      }
+      return;
+    }
     if (emp) {
       setSelectedRole(emp.role);
       const perms = Array.isArray(emp.permissions) ? emp.permissions : [];
