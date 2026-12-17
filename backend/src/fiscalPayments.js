@@ -126,3 +126,26 @@ export function classifyPaymentMethod(methodName = '') {
 export function isCashDrawerMethod(methodName = '') {
   return classifyPaymentMethod(methodName) === 'efectivo';
 }
+
+export function getCanonicalPaymentGroup(methodName = '', currency = 'BS') {
+  const norm = normalizeToken(methodName);
+  if (norm.includes('ZELLE')) {
+    return { group_key: 'ZELLE', fiscal_code: '14', payment_method: 'ZELLE_USD', currency: 'USD' };
+  }
+  const code = resolveFiscalCode(methodName, currency);
+  const found = FISCAL_PAYMENT_METHODS.find((m) => m.code === code);
+  if (found) {
+    return {
+      group_key: found.code,
+      fiscal_code: found.code,
+      payment_method: found.key,
+      currency: found.currency || currency || 'BS',
+    };
+  }
+  return {
+    group_key: code || '01',
+    fiscal_code: code || '01',
+    payment_method: methodName || 'EFECTIVO',
+    currency: currency || 'BS',
+  };
+}

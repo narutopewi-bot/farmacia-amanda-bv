@@ -681,9 +681,38 @@ html.erp-light-scroll body {
   border-color: #a7f3d0;
 }
 
-/* Corrección puntual para badges de tarjeta BCV / hero cards con text-emerald-100 */
+/* Corrección puntual para hero cards con degradados oscuros/morados en Modo Claro */
 .erp-theme-light .from-slate-900.via-slate-800 {
   --tw-gradient-via: #1e293b;
+}
+
+.erp-theme-light .from-\[\#0b1120\] {
+  --tw-gradient-to: #0f172a;
+}
+
+.erp-theme-light .from-purple-950 {
+  --tw-gradient-via: #1e1b4b;
+  --tw-gradient-to: #0f172a;
+}
+
+.erp-theme-light .from-purple-950 .text-purple-200 {
+  color: #e9d5ff;
+}
+
+.erp-theme-light .from-purple-950 .text-purple-300 {
+  color: #d8b4fe;
+}
+
+.erp-theme-light .from-purple-950 .text-amber-300 {
+  color: #fcd34d;
+}
+
+.erp-theme-light .from-purple-950 .bg-purple-950\/80 {
+  background-color: rgba(59, 7, 100, 0.88);
+}
+
+.erp-theme-light .from-purple-950 .border-purple-500 {
+  border-color: #a855f7;
 }
 
 /* Botones activos en Sidebar y hover de links */

@@ -13,7 +13,8 @@ import { mapSaleItemsToFiscal } from '../utils/fiscal';
 import {
   FISCAL_PAYMENT_METHODS,
   FiscalPaymentMethodDef,
-  mapSalePaymentsToFiscal
+  mapSalePaymentsToFiscal,
+  getPaymentMethodDisplay
 } from '../utils/fiscalPayments';
 
 interface ExtraFiscalPaymentLine {
@@ -171,6 +172,7 @@ export const PosView: React.FC<PosViewProps> = ({
 
   // Historial de Ventas y Anulaciones (Notas de Crédito SENIAT)
   const [showSalesHistoryModal, setShowSalesHistoryModal] = useState<boolean>(false);
+  const [salesHistorySearch, setSalesHistorySearch] = useState<string>('');
   const [recentSalesList, setRecentSalesList] = useState<any[]>([]);
   const [isLoadingSalesHistory, setIsLoadingSalesHistory] = useState<boolean>(false);
   const [saleToVoid, setSaleToVoid] = useState<any | null>(null);
@@ -2914,24 +2916,36 @@ export const PosView: React.FC<PosViewProps> = ({
       {/* ========================================================================= */}
       {showSalesHistoryModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in overflow-y-auto">
-          <div className="bg-[#162032] border border-slate-800 rounded-3xl p-5 sm:p-6 w-full max-w-4xl text-white shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-[#162032] border border-slate-800 rounded-3xl p-5 sm:p-6 w-full max-w-6xl text-white shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
                 <Receipt className="w-6 h-6 text-emerald-400" />
                 <div>
                   <h3 className="text-lg font-black text-white">Historial de Ventas y Anulaciones SENIAT</h3>
-                  <p className="text-xs text-slate-400">Emisión de Notas de Crédito fiscales y restitución de inventario</p>
+                  <p className="text-xs text-slate-400">Emisión de Notas de Crédito fiscales, cajero que atendió y método de pago</p>
                 </div>
               </div>
-              <button
-                onClick={() => {
-                  setShowSalesHistoryModal(false);
-                  setSaleToVoid(null);
-                }}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={salesHistorySearch}
+                    onChange={e => setSalesHistorySearch(e.target.value)}
+                    placeholder="Buscar factura, cliente, cajero o pago..."
+                    className="bg-[#0f172a] border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 w-56 sm:w-72"
+                  />
+                </div>
+                <button
+                  onClick={() => {
+                    setShowSalesHistoryModal(false);
+                    setSaleToVoid(null);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Sub-panel si se seleccionó una venta para anular */}
@@ -3004,17 +3018,43 @@ export const PosView: React.FC<PosViewProps> = ({
 
             {/* Listado de Ventas Recientes */}
             <div className="overflow-x-auto">
-              {isLoadingSalesHistory ? (
-                <div className="py-12 text-center text-slate-400 text-xs">Cargando ventas recientes...</div>
-              ) : recentSalesList.length === 0 ? (
-                <div className="py-12 text-center text-slate-500 text-xs">No hay ventas registradas en el sistema.</div>
-              ) : (
+              {(() => {
+                const q = salesHistorySearch.trim().toLowerCase();
+                const filteredHistory = recentSalesList.filter(s => {
+                  if (!q) return true;
+                  const payTexts = [
+                    s.payment_method || '',
+                    ...(Array.isArray(s.payments)
+                      ? s.payments.map((p: any) => `${p.payment_method || ''} ${p.reference || ''} ${getPaymentMethodDisplay(p.payment_method, p.currency).label}`)
+                      : [])
+                  ]
+                    .join(' ')
+                    .toLowerCase();
+                  return (
+                    String(s.invoice_number || `FAC-${s.id}`).toLowerCase().includes(q) ||
+                    String(s.fiscal_invoice_number || '').toLowerCase().includes(q) ||
+                    String(s.customer_name || '').toLowerCase().includes(q) ||
+                    String(s.employee_name || '').toLowerCase().includes(q) ||
+                    payTexts.includes(q)
+                  );
+                });
+
+                if (isLoadingSalesHistory) {
+                  return <div className="py-12 text-center text-slate-400 text-xs">Cargando ventas recientes...</div>;
+                }
+                if (filteredHistory.length === 0) {
+                  return <div className="py-12 text-center text-slate-500 text-xs">No hay ventas que coincidan con tu búsqueda.</div>;
+                }
+
+                return (
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#0f172a] text-slate-400 uppercase text-[10px] font-bold border-b border-slate-800">
                     <tr>
                       <th className="py-2.5 px-3">Comprobante</th>
                       <th className="py-2.5 px-3">Fecha</th>
                       <th className="py-2.5 px-3">Cliente</th>
+                      <th className="py-2.5 px-3">Atendió</th>
+                      <th className="py-2.5 px-3">Método de Pago</th>
                       <th className="py-2.5 px-3 text-right">Total ($)</th>
                       <th className="py-2.5 px-3 text-right">Total (Bs.)</th>
                       <th className="py-2.5 px-3 text-center">Estado</th>
@@ -3022,8 +3062,9 @@ export const PosView: React.FC<PosViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/80">
-                    {recentSalesList.map(s => {
+                    {filteredHistory.map(s => {
                       const isVoided = s.status === 'VOIDED';
+                      const salePays: any[] = Array.isArray(s.payments) ? s.payments : [];
                       return (
                         <tr key={s.id} className="hover:bg-slate-800/40 transition">
                           <td className="py-2.5 px-3 font-mono font-bold text-white">
@@ -3039,6 +3080,35 @@ export const PosView: React.FC<PosViewProps> = ({
                           </td>
                           <td className="py-2.5 px-3 text-slate-300 font-medium">
                             {s.customer_name || 'CONSUMIDOR FINAL'}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-200 font-semibold whitespace-nowrap">
+                            {s.employee_name || 'Sistema'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {salePays.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {salePays.map((p: any, idx: number) => {
+                                  const d = getPaymentMethodDisplay(p.payment_method, p.currency);
+                                  return (
+                                    <span
+                                      key={p.id || idx}
+                                      className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#0f172a] border border-slate-700 text-slate-200 whitespace-nowrap"
+                                      title={`${d.label}: $${Number(p.amount_usd || 0).toFixed(2)}`}
+                                    >
+                                      <span>{d.icon}</span>
+                                      <span>{d.printerLabel}</span>
+                                      {salePays.length > 1 && (
+                                        <span className="text-emerald-400 font-mono">(${Number(p.amount_usd || 0).toFixed(2)})</span>
+                                      )}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#0f172a] border border-slate-700 text-slate-300 uppercase">
+                                {s.payment_method || 'EFECTIVO'}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">
                             ${s.total?.toFixed(2)}
@@ -3079,7 +3149,8 @@ export const PosView: React.FC<PosViewProps> = ({
                     })}
                   </tbody>
                 </table>
-              )}
+                );
+              })()}
             </div>
           </div>
         </div>

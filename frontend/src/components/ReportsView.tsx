@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { Settings } from '../types';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
-import { getPaymentMethodDisplay } from '../utils/fiscalPayments';
+import { getPaymentMethodDisplay, getCanonicalPaymentGroupKey } from '../utils/fiscalPayments';
 import { InventoryReportView } from './InventoryReportView';
 import { OnlineOrdersReportView } from './OnlineOrdersReportView';
 
@@ -38,6 +38,13 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
   const [transmitToFiscalPrinter, setTransmitToFiscalPrinter] = useState<boolean>(true);
   const [isVoidingSale, setIsVoidingSale] = useState<boolean>(false);
   const [invoiceSearch, setInvoiceSearch] = useState<string>('');
+  const [invoiceMethodFilter, setInvoiceMethodFilter] = useState<string>('ALL');
+  const [selectedPaymentFilter, setSelectedPaymentFilter] = useState<{
+    groupKey: string;
+    label: string;
+    icon: string;
+    code: string;
+  } | null>(null);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
 
   // Estados para Nota de Crédito Manual / Fiscal Directa
@@ -53,6 +60,43 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToastMessage({ text, type });
     setTimeout(() => setToastMessage(null), 5500);
+  };
+
+  const downloadCsvReport = (filename: string, headers: string[], rows: (string | number)[][]) => {
+    const escapeCell = (val: string | number) => {
+      const s = String(val ?? '');
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(escapeCell).join(';')).join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const getInvoicePaymentMatch = (inv: any, groupKey: string, fallbackRate: number) => {
+    const paymentsList: any[] = Array.isArray(inv.payments) ? inv.payments : [];
+    if (paymentsList.length > 0) {
+      const matched = paymentsList.filter(
+        (p) => (p.group_key || getCanonicalPaymentGroupKey(p.payment_method, p.currency)) === groupKey
+      );
+      if (matched.length === 0) return null;
+      const paidUsd = matched.reduce((sum, p) => sum + (Number(p.amount_usd) || 0), 0);
+      const paidBs = matched.reduce((sum, p) => sum + (Number(p.amount_bs) || 0), 0);
+      const references = matched.map((p) => String(p.reference || '').trim()).filter(Boolean).join(', ');
+      return { paidUsd, paidBs, references };
+    }
+    if (getCanonicalPaymentGroupKey(inv.payment_method, 'BS') === groupKey) {
+      const totalUsd = Number(inv.total) || 0;
+      const totalBs = Number(inv.total_bs) || totalUsd * (Number(inv.exchange_rate) || fallbackRate);
+      return { paidUsd: totalUsd, paidBs: totalBs, references: '' };
+    }
+    return null;
   };
 
   const handleOpenVoidModal = (inv: any) => {
@@ -1058,52 +1102,254 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
       {activeTab === 'PAYMENTS' && (
         <div className="space-y-6">
           <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 shadow-md space-y-4">
-            <div>
-              <h4 className="font-extrabold text-white text-sm flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-400" />
-                <span>Ingresos Reales por Modalidad de Cobro y Moneda</span>
-              </h4>
-              <p className="text-xs text-slate-400">
-                Auditoría de cuánto dinero entró en efectivo dólares, bolívares, pago móvil, transferencias y tarjetas:
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="font-extrabold text-white text-sm flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-emerald-400" />
+                  <span>Ingresos Reales por Modalidad de Cobro y Moneda</span>
+                </h4>
+                <p className="text-xs text-slate-400">
+                  Haz clic en cualquier método de pago para auditar sus facturas y descargar el reporte:
+                </p>
+              </div>
+              {selectedPaymentFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaymentFilter(null)}
+                  className="text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-xl transition cursor-pointer self-start sm:self-auto"
+                >
+                  Limpiar selección
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
               {reportData?.paymentsBreakdown?.map((p: any) => {
                 const disp = getPaymentMethodDisplay(p.payment_method, p.currency);
-                let borderCol = 'border-slate-700 bg-slate-800/50';
-                if (disp.code === '14') borderCol = 'border-emerald-800/80 bg-emerald-950/30';
-                else if (disp.code === '01') borderCol = 'border-teal-800/80 bg-teal-950/30';
-                else if (disp.code === '07' || disp.code === '08') borderCol = 'border-blue-800/80 bg-blue-950/30';
-                else if (disp.code === '03' || disp.code === '04' || disp.code === '06') borderCol = 'border-indigo-800/80 bg-indigo-950/30';
-                else if (disp.code === '10') borderCol = 'border-amber-800/80 bg-amber-950/30';
-                else if (String(p.payment_method || '').toUpperCase().includes('ZELLE')) borderCol = 'border-purple-800/80 bg-purple-950/30';
+                const groupKey = p.group_key || getCanonicalPaymentGroupKey(p.payment_method, p.currency);
+                const isSelected = selectedPaymentFilter?.groupKey === groupKey;
+                let borderCol = 'border-slate-700 bg-slate-800/50 hover:border-emerald-500/60';
+                if (disp.code === '14') borderCol = 'border-emerald-800/80 bg-emerald-950/30 hover:border-emerald-500';
+                else if (disp.code === '01') borderCol = 'border-teal-800/80 bg-teal-950/30 hover:border-teal-500';
+                else if (disp.code === '07' || disp.code === '08') borderCol = 'border-blue-800/80 bg-blue-950/30 hover:border-blue-500';
+                else if (disp.code === '03' || disp.code === '04' || disp.code === '06') borderCol = 'border-indigo-800/80 bg-indigo-950/30 hover:border-indigo-500';
+                else if (disp.code === '10') borderCol = 'border-amber-800/80 bg-amber-950/30 hover:border-amber-500';
+                else if (groupKey === 'ZELLE') borderCol = 'border-purple-800/80 bg-purple-950/30 hover:border-purple-500';
 
                 return (
-                  <div key={`${p.payment_method}-${p.currency}`} className={`p-4 rounded-2xl border ${borderCol} space-y-2`}>
-                    <div className="flex items-center justify-between">
+                  <button
+                    key={groupKey}
+                    type="button"
+                    onClick={() =>
+                      setSelectedPaymentFilter((prev) =>
+                        prev?.groupKey === groupKey
+                          ? null
+                          : { groupKey, label: disp.label, icon: disp.icon, code: disp.code }
+                      )
+                    }
+                    className={`text-left p-4 rounded-2xl border transition cursor-pointer space-y-2 ${borderCol} ${
+                      isSelected ? 'ring-2 ring-emerald-500 shadow-lg' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
                       <span className="font-extrabold text-xs text-slate-200 flex items-center gap-1.5">
                         <span>{disp.icon}</span> {disp.label}
                       </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
-                        {p.count} cobros
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 shrink-0">
+                        {p.count} {p.count === 1 ? 'cobro' : 'cobros'}
                       </span>
                     </div>
-                    <div>
-                      <span className="text-xl font-black text-white font-mono block">
-                        ${p.total_usd.toFixed(2)}
-                      </span>
-                      {p.currency === 'BS' && (
-                        <span className="text-xs font-bold text-slate-400 font-mono block">
-                          Bs. {p.total_native.toFixed(2)}
+                    <div className="flex items-end justify-between gap-2">
+                      <div>
+                        <span className="text-xl font-black text-white font-mono block">
+                          ${Number(p.total_usd || 0).toFixed(2)}
                         </span>
-                      )}
+                        {(p.currency === 'BS' || Number(p.total_bs) > 0) && (
+                          <span className="text-xs font-bold text-slate-400 font-mono block">
+                            Bs. {Number(p.total_bs || p.total_native || 0).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-0.5 shrink-0">
+                        <span>{isSelected ? 'Viendo facturas' : 'Ver facturas'}</span>
+                        <ChevronRight className="w-3 h-3" />
+                      </span>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           </div>
+
+          {/* DETALLE DE FACTURAS DEL MÉTODO DE PAGO SELECCIONADO */}
+          {selectedPaymentFilter && (() => {
+            const matchedRows = (reportData?.invoices || [])
+              .map((inv: any) => {
+                const match = getInvoicePaymentMatch(inv, selectedPaymentFilter.groupKey, rate);
+                return match ? { inv, ...match } : null;
+              })
+              .filter(Boolean) as { inv: any; paidUsd: number; paidBs: number; references: string }[];
+
+            const totalMethodUsd = matchedRows.reduce((acc, r) => acc + r.paidUsd, 0);
+            const totalMethodBs = matchedRows.reduce((acc, r) => acc + r.paidBs, 0);
+
+            const handleDownloadMethodCsv = () => {
+              const safeName = selectedPaymentFilter.label.replace(/[^a-zA-Z0-9_-]+/g, '_');
+              const headers = [
+                'Comprobante',
+                'Nro Fiscal SENIAT',
+                'Fecha y Hora',
+                'Cliente',
+                'CI / RIF',
+                'Atendido Por',
+                'Metodo Seleccionado',
+                'Monto Metodo (USD)',
+                'Monto Metodo (Bs)',
+                'Referencia / Lote',
+                'Total Factura (USD)',
+                'Estado'
+              ];
+              const rows = matchedRows.map(({ inv, paidUsd, paidBs, references }) => [
+                inv.invoice_number || `FAC-${inv.id}`,
+                inv.fiscal_invoice_number ? `SENIAT #${inv.fiscal_invoice_number}` : 'No fiscal',
+                new Date(inv.created_at).toLocaleString('es-VE'),
+                inv.customer_name || 'Consumidor Final',
+                inv.customer_id_number || 'V-00000000',
+                inv.employee_name || 'Cajero',
+                selectedPaymentFilter.label,
+                paidUsd.toFixed(2),
+                paidBs.toFixed(2),
+                references || '-',
+                Number(inv.total || 0).toFixed(2),
+                inv.status === 'VOIDED' ? 'ANULADA' : 'COBRADA'
+              ]);
+              downloadCsvReport(`Cobros_${safeName}_${startDate || 'inicio'}_a_${endDate || 'fin'}.csv`, headers, rows);
+              showToast(`Descargado reporte CSV de ${selectedPaymentFilter.label} (${matchedRows.length} registros).`, 'success');
+            };
+
+            return (
+              <div className="bg-slate-900 rounded-2xl border border-slate-800 shadow-md overflow-hidden animate-in fade-in duration-150">
+                <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-extrabold text-white text-sm flex items-center gap-2">
+                      <span>{selectedPaymentFilter.icon}</span>
+                      <span>Facturas Cobradas con {selectedPaymentFilter.label}</span>
+                      <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800">
+                        {matchedRows.length} {matchedRows.length === 1 ? 'factura' : 'facturas'}
+                      </span>
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Total en este método: <strong className="text-emerald-400 font-mono">${totalMethodUsd.toFixed(2)} USD</strong> &bull; <strong className="text-slate-300 font-mono">Bs. {totalMethodBs.toFixed(2)}</strong>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInvoiceMethodFilter(selectedPaymentFilter.groupKey);
+                        setActiveTab('INVOICES');
+                      }}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Ver en Libro de Facturas</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadMethodCsv}
+                      disabled={matchedRows.length === 0}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Descargar CSV (Excel)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPaymentFilter(null)}
+                      className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg cursor-pointer"
+                      title="Cerrar detalle"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-800/80 border-b border-slate-800 text-slate-300 text-[10px] uppercase font-bold tracking-wider">
+                      <tr>
+                        <th className="py-2.5 px-3">Comprobante</th>
+                        <th className="py-2.5 px-3">Nro. Fiscal</th>
+                        <th className="py-2.5 px-3">Fecha / Hora</th>
+                        <th className="py-2.5 px-3">Cliente</th>
+                        <th className="py-2.5 px-3">Atendió</th>
+                        <th className="py-2.5 px-3">Ref. / Lote</th>
+                        <th className="py-2.5 px-3 text-right">Pagado en Método</th>
+                        <th className="py-2.5 px-3 text-right">Total Factura</th>
+                        <th className="py-2.5 px-3 text-center">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {matchedRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-10 text-center text-slate-400 text-xs">
+                            No se encontraron facturas asociadas a este método en el período seleccionado.
+                          </td>
+                        </tr>
+                      ) : (
+                        matchedRows.map(({ inv, paidUsd, paidBs, references }) => {
+                          const isVoided = inv.status === 'VOIDED';
+                          return (
+                            <tr key={inv.id} className="hover:bg-slate-800/40 transition-colors">
+                              <td className="py-2.5 px-3 font-mono font-bold text-white">{inv.invoice_number}</td>
+                              <td className="py-2.5 px-3 font-mono">
+                                {inv.fiscal_invoice_number ? (
+                                  <span className="text-blue-400 font-bold px-2 py-0.5 rounded bg-blue-950/60 border border-blue-800/60 text-[11px]">
+                                    SENIAT #{inv.fiscal_invoice_number}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500 text-[11px] italic">No fiscal</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-400 text-[11px] whitespace-nowrap">
+                                {new Date(inv.created_at).toLocaleString('es-VE')}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-white">
+                                {inv.customer_name || 'Consumidor Final'}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-300">{inv.employee_name || 'Cajero'}</td>
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-slate-400">
+                                {references || '-'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-400">
+                                <div>${paidUsd.toFixed(2)}</div>
+                                <div className="text-[10px] text-slate-400">Bs. {paidBs.toFixed(2)}</div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                                ${Number(inv.total || 0).toFixed(2)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${
+                                  isVoided
+                                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+                                    : 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
+                                }`}>
+                                  {isVoided ? 'ANULADA' : 'COBRADA'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1179,16 +1425,80 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
       )}
 
       {/* TAB 5: AUDITORÍA DE FACTURAS Y ANULACIONES SENIAT */}
-      {activeTab === 'INVOICES' && (
+      {activeTab === 'INVOICES' && (() => {
+        const allInvoices = reportData?.invoices || [];
+        const filteredInvoices = allInvoices.filter((inv: any) => {
+          if (invoiceMethodFilter !== 'ALL' && !getInvoicePaymentMatch(inv, invoiceMethodFilter, rate)) {
+            return false;
+          }
+          if (!invoiceSearch.trim()) return true;
+          const q = invoiceSearch.toLowerCase().trim();
+          const paymentTexts = [
+            inv.payment_method || '',
+            ...(Array.isArray(inv.payments)
+              ? inv.payments.map((p: any) => `${p.payment_method || ''} ${p.reference || ''} ${getPaymentMethodDisplay(p.payment_method, p.currency).label}`)
+              : [])
+          ]
+            .join(' ')
+            .toLowerCase();
+
+          return (
+            (inv.invoice_number && inv.invoice_number.toLowerCase().includes(q)) ||
+            (inv.fiscal_invoice_number && inv.fiscal_invoice_number.toLowerCase().includes(q)) ||
+            (inv.customer_name && inv.customer_name.toLowerCase().includes(q)) ||
+            (inv.customer_id_number && inv.customer_id_number.toLowerCase().includes(q)) ||
+            (inv.employee_name && inv.employee_name.toLowerCase().includes(q)) ||
+            paymentTexts.includes(q)
+          );
+        });
+
+        const handleDownloadInvoicesCsv = () => {
+          const headers = [
+            'Comprobante',
+            'Nro Fiscal SENIAT',
+            'Fecha / Hora',
+            'Cliente',
+            'CI / RIF',
+            'Cajero',
+            'Metodo de Pago',
+            'Total (USD)',
+            'Total (Bs)',
+            'Estado'
+          ];
+          const rows = filteredInvoices.map((inv: any) => {
+            const pList = Array.isArray(inv.payments) && inv.payments.length > 0
+              ? inv.payments.map((p: any) => `${getPaymentMethodDisplay(p.payment_method, p.currency).label} ($${Number(p.amount_usd || 0).toFixed(2)})`).join(' + ')
+              : inv.payment_method || 'EFECTIVO';
+            return [
+              inv.invoice_number,
+              inv.fiscal_invoice_number ? `SENIAT #${inv.fiscal_invoice_number}` : 'No fiscal',
+              new Date(inv.created_at).toLocaleString('es-VE'),
+              inv.customer_name || 'Consumidor Final',
+              inv.customer_id_number || '-',
+              inv.employee_name || 'Cajero',
+              pList,
+              Number(inv.total || 0).toFixed(2),
+              (inv.total_bs || (inv.total * (inv.exchange_rate || rate))).toFixed(2),
+              inv.status === 'VOIDED' ? 'ANULADA' : 'COBRADA'
+            ];
+          });
+          downloadCsvReport(`Libro_Facturas_${startDate || 'inicio'}_a_${endDate || 'fin'}.csv`, headers, rows);
+          showToast(`Descargado Libro de Facturas (${filteredInvoices.length} registros).`, 'success');
+        };
+
+        return (
         <div className="bg-slate-900 rounded-2xl border border-slate-800 shadow-md overflow-hidden space-y-0">
-          <div className="p-4 border-b border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-900/90">
+          <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/90">
             <div>
               <h4 className="font-bold text-white text-sm flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-emerald-400" />
                 <span>Auditoría de Facturación y Anulaciones SENIAT</span>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-slate-700">
+                  {filteredInvoices.length} de {allInvoices.length}
+                </span>
               </h4>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                Facturas emitidas, correlativos fiscales SENIAT y emisión directa de Notas de Crédito.
+                Facturas emitidas, correlativos fiscales SENIAT, filtro por forma de pago y emisión de Notas de Crédito.
               </p>
             </div>
 
@@ -1199,10 +1509,39 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                   type="text"
                   value={invoiceSearch}
                   onChange={e => setInvoiceSearch(e.target.value)}
-                  placeholder="Buscar comprobante, fiscal o cliente..."
-                  className="bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 w-52 sm:w-64"
+                  placeholder="Buscar factura, cliente, cajero o método..."
+                  className="bg-slate-800/90 border border-slate-700 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 w-56 sm:w-64"
                 />
               </div>
+
+              <select
+                value={invoiceMethodFilter}
+                onChange={e => setInvoiceMethodFilter(e.target.value)}
+                className="bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                title="Filtrar facturas por método de pago"
+              >
+                <option value="ALL">Todas las formas de pago</option>
+                {(reportData?.paymentsBreakdown || []).map((p: any) => {
+                  const disp = getPaymentMethodDisplay(p.payment_method, p.currency);
+                  const gKey = p.group_key || getCanonicalPaymentGroupKey(p.payment_method, p.currency);
+                  return (
+                    <option key={gKey} value={gKey}>
+                      {disp.icon} {disp.label} ({p.count})
+                    </option>
+                  );
+                })}
+              </select>
+
+              <button
+                type="button"
+                onClick={handleDownloadInvoicesCsv}
+                disabled={filteredInvoices.length === 0}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+                title="Descargar listado filtrado en Excel / CSV"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descargar CSV</span>
+              </button>
 
               <button
                 type="button"
@@ -1225,38 +1564,23 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                   <th className="py-2.5 px-4">Fecha / Hora</th>
                   <th className="py-2.5 px-4">Cliente</th>
                   <th className="py-2.5 px-4">Cajero</th>
-                  <th className="py-2.5 px-4">Método</th>
+                  <th className="py-2.5 px-4">Método(s)</th>
                   <th className="py-2.5 px-4 text-right">Total ($)</th>
                   <th className="py-2.5 px-4 text-center">Estado</th>
                   <th className="py-2.5 px-4 text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {(() => {
-                  const invoices = reportData?.invoices || [];
-                  const filtered = invoices.filter((inv: any) => {
-                    if (!invoiceSearch.trim()) return true;
-                    const q = invoiceSearch.toLowerCase().trim();
-                    return (
-                      (inv.invoice_number && inv.invoice_number.toLowerCase().includes(q)) ||
-                      (inv.fiscal_invoice_number && inv.fiscal_invoice_number.toLowerCase().includes(q)) ||
-                      (inv.customer_name && inv.customer_name.toLowerCase().includes(q)) ||
-                      (inv.employee_name && inv.employee_name.toLowerCase().includes(q))
-                    );
-                  });
-
-                  if (filtered.length === 0) {
-                    return (
-                      <tr>
-                        <td colSpan={9} className="py-12 text-center text-slate-500 text-xs">
-                          No se encontraron facturas registradas en este período.
-                        </td>
-                      </tr>
-                    );
-                  }
-
-                  return filtered.map((inv: any) => {
+                {filteredInvoices.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-12 text-center text-slate-500 text-xs">
+                      No se encontraron facturas con los filtros aplicados en este período.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredInvoices.map((inv: any) => {
                     const isVoided = inv.status === 'VOIDED';
+                    const invPayments: any[] = Array.isArray(inv.payments) ? inv.payments : [];
                     return (
                       <tr key={inv.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-2.5 px-4 font-mono font-bold text-white">
@@ -1279,9 +1603,26 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                         </td>
                         <td className="py-2.5 px-4 text-slate-300">{inv.employee_name || 'Cajero'}</td>
                         <td className="py-2.5 px-4">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#0f172a] border border-slate-700 text-slate-300 uppercase">
-                            {inv.payment_method}
-                          </span>
+                          {invPayments.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {invPayments.map((p: any, idx: number) => {
+                                const d = getPaymentMethodDisplay(p.payment_method, p.currency);
+                                return (
+                                  <span
+                                    key={p.id || idx}
+                                    className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#0f172a] border border-slate-700 text-slate-300 whitespace-nowrap"
+                                    title={`${d.label}: $${Number(p.amount_usd || 0).toFixed(2)}`}
+                                  >
+                                    {d.icon} {d.printerLabel}{invPayments.length > 1 ? ` ($${Number(p.amount_usd || 0).toFixed(2)})` : ''}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#0f172a] border border-slate-700 text-slate-300 uppercase">
+                              {inv.payment_method}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono font-black text-white">
                           <div>${inv.total?.toFixed(2)}</div>
@@ -1322,13 +1663,14 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                         </td>
                       </tr>
                     );
-                  });
-                })()}
+                  })
+                )}
               </tbody>
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL PARA ANULAR VENTA Y EMITIR NOTA DE CRÉDITO */}
       {saleToVoid && (

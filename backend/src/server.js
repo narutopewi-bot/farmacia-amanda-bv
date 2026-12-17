@@ -8,7 +8,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { db, initDatabase, clearTestData } from './db.js';
 import { executeFiscalInvoice, executeReportX, executeReportZ, executeOpenDrawer, testFiscalPrinter, getAvailableComPorts, getFiscalBridgeStatus } from './fiscalService.js';
-import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod } from './fiscalPayments.js';
+import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod, getCanonicalPaymentGroup } from './fiscalPayments.js';
 
 import compression from 'compression';
 
@@ -1325,6 +1325,32 @@ app.post('/api/sales', async (req, res) => {
   }
 });
 
+function attachSalePayments(salesRows = []) {
+  if (!Array.isArray(salesRows) || salesRows.length === 0) return salesRows;
+  const bySaleId = new Map();
+  const ids = salesRows.map((s) => s.id).filter(Boolean);
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT id, sale_id, payment_method, currency, amount, amount_usd, amount_bs, reference
+      FROM sale_payments
+      WHERE sale_id IN (${placeholders})
+      ORDER BY id ASC
+    `).all(...chunk);
+    for (const row of rows) {
+      const grp = getCanonicalPaymentGroup(row.payment_method, row.currency);
+      const enriched = { ...row, group_key: grp.group_key, fiscal_code: grp.fiscal_code };
+      if (!bySaleId.has(row.sale_id)) bySaleId.set(row.sale_id, []);
+      bySaleId.get(row.sale_id).push(enriched);
+    }
+  }
+  return salesRows.map((s) => ({
+    ...s,
+    payments: bySaleId.get(s.id) || []
+  }));
+}
+
 app.get('/api/sales', (req, res) => {
   try {
     const sales = db.prepare(`
@@ -1333,10 +1359,10 @@ app.get('/api/sales', (req, res) => {
       LEFT JOIN customers c ON s.customer_id = c.id
       LEFT JOIN employees e ON s.employee_id = e.id
       ORDER BY s.id DESC
-      LIMIT 100
+      LIMIT 150
     `).all();
 
-    res.json(sales);
+    res.json(attachSalePayments(sales));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3336,21 +3362,54 @@ app.get('/api/reports/financial', (req, res) => {
     const grossProfit = Math.max(0, netRevenue - totalCogs);
     const profitMarginPercent = totalCogs > 0 ? ((grossProfit / totalCogs) * 100) : 0;
 
-    // 3. Payment Methods Breakdown (Multi-moneda)
-    const paymentsBreakdown = db.prepare(`
+    // 3. Payment Methods Breakdown (Consolidado por código fiscal canónico, sin duplicados legacy)
+    const rawPayments = db.prepare(`
       SELECT 
+        sp.sale_id,
         sp.payment_method,
         sp.currency,
-        COUNT(DISTINCT sp.sale_id) as count,
-        COALESCE(SUM(sp.amount), 0) as total_native,
-        COALESCE(SUM(sp.amount_usd), 0) as total_usd,
-        COALESCE(SUM(sp.amount_bs), 0) as total_bs
+        COALESCE(sp.amount, 0) as amount,
+        COALESCE(sp.amount_usd, 0) as amount_usd,
+        COALESCE(sp.amount_bs, 0) as amount_bs
       FROM sale_payments sp
       JOIN sales s ON sp.sale_id = s.id
       ${dateFilter}
-      GROUP BY sp.payment_method, sp.currency
-      ORDER BY total_usd DESC
     `).all(...params);
+
+    const groupedPaymentsMap = new Map();
+    for (const rp of rawPayments) {
+      const grp = getCanonicalPaymentGroup(rp.payment_method, rp.currency);
+      if (!groupedPaymentsMap.has(grp.group_key)) {
+        groupedPaymentsMap.set(grp.group_key, {
+          group_key: grp.group_key,
+          fiscal_code: grp.fiscal_code,
+          payment_method: grp.payment_method,
+          currency: grp.currency,
+          saleIds: new Set(),
+          total_native: 0,
+          total_usd: 0,
+          total_bs: 0
+        });
+      }
+      const bucket = groupedPaymentsMap.get(grp.group_key);
+      bucket.saleIds.add(rp.sale_id);
+      bucket.total_native += Number(rp.amount) || 0;
+      bucket.total_usd += Number(rp.amount_usd) || 0;
+      bucket.total_bs += Number(rp.amount_bs) || 0;
+    }
+
+    const paymentsBreakdown = Array.from(groupedPaymentsMap.values())
+      .map((b) => ({
+        group_key: b.group_key,
+        fiscal_code: b.fiscal_code,
+        payment_method: b.payment_method,
+        currency: b.currency,
+        count: b.saleIds.size,
+        total_native: b.total_native,
+        total_usd: b.total_usd,
+        total_bs: b.total_bs
+      }))
+      .sort((a, b) => b.total_usd - a.total_usd);
 
     // 4. Daily timeline for chronological trend charts
     const dailyTimeline = db.prepare(`
@@ -3392,8 +3451,8 @@ app.get('/api/reports/financial', (req, res) => {
       LIMIT 15
     `).all(...params);
 
-    // 6. Recent invoices for fiscal audit
-    const invoices = db.prepare(`
+    // 6. All invoices in period for fiscal audit & payment drilldown
+    const rawInvoices = db.prepare(`
       SELECT 
         s.id, s.invoice_number, s.created_at, s.payment_method,
         s.subtotal, s.discount, s.tax, s.total, s.total_bs, s.exchange_rate,
@@ -3405,8 +3464,9 @@ app.get('/api/reports/financial', (req, res) => {
       LEFT JOIN employees e ON s.employee_id = e.id
       ${dateFilter}
       ORDER BY s.id DESC
-      LIMIT 100
+      LIMIT 5000
     `).all(...params);
+    const invoices = attachSalePayments(rawInvoices);
 
     res.json({
       period: { startDate: startDate || '', endDate: endDate || '' },

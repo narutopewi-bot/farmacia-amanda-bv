@@ -95,6 +95,12 @@ export function resolveFiscalCodeFromMethod(methodName?: string, currency = 'BS'
   return '01';
 }
 
+export function getCanonicalPaymentGroupKey(methodName?: string, currency?: string): string {
+  const norm = normalizeMethodToken(methodName || '');
+  if (norm.includes('ZELLE')) return 'ZELLE';
+  return resolveFiscalCodeFromMethod(methodName, currency || 'BS');
+}
+
 export function getPaymentMethodDisplay(methodName?: string, currency?: string): {
   code: string;
   label: string;
