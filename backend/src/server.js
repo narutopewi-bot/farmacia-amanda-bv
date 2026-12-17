@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { db, initDatabase, clearTestData } from './db.js';
 import { executeFiscalInvoice, executeReportX, executeReportZ, executeOpenDrawer, testFiscalPrinter, getAvailableComPorts, getFiscalBridgeStatus } from './fiscalService.js';
 import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod, getCanonicalPaymentGroup } from './fiscalPayments.js';
+import { VE_TIMEZONE, getVeDateStr, getVeMonthBounds, toUtcIso, veDateSql, veDaySql } from './veTime.js';
 
 import compression from 'compression';
 
@@ -1025,9 +1026,9 @@ app.delete('/api/products/:id', (req, res) => {
 app.get('/api/batches/expiring', (req, res) => {
   try {
     const now = new Date();
-    const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-    const today = now.toISOString().split('T')[0];
+    const in30Days = getVeDateStr(new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000));
+    const in90Days = getVeDateStr(new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000));
+    const today = getVeDateStr(now);
 
     const batches = db.prepare(`
       SELECT b.*, p.name as product_name, p.code as product_code, p.category, p.selling_price
@@ -1347,6 +1348,8 @@ function attachSalePayments(salesRows = []) {
   }
   return salesRows.map((s) => ({
     ...s,
+    created_at: toUtcIso(s.created_at),
+    voided_at: s.voided_at ? toUtcIso(s.voided_at) : s.voided_at,
     payments: bySaleId.get(s.id) || []
   }));
 }
@@ -2118,8 +2121,12 @@ function serializarCaja(cajaRow, detalle = false) {
   const formatFecha = (d) => {
     if (!d) return '';
     try {
-      const date = new Date(d);
-      return date.toLocaleDateString('es-VE') + ' ' + date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const date = new Date(toUtcIso(d));
+      return (
+        date.toLocaleDateString('es-VE', { timeZone: VE_TIMEZONE }) +
+        ' ' +
+        date.toLocaleTimeString('en-US', { timeZone: VE_TIMEZONE, hour: '2-digit', minute: '2-digit', hour12: true })
+      );
     } catch {
       return d;
     }
@@ -2859,16 +2866,16 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
 // ==========================================
 app.get('/api/reports/dashboard', (req, res) => {
   try {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getVeDateStr();
 
-    // Today sales
+    // Today sales (en horario Venezuela UTC-4)
     const todaySales = db.prepare(`
       SELECT 
         COALESCE(SUM(total), 0) as total,
         COUNT(*) as count
       FROM sales
-      WHERE created_at LIKE ?
-    `).get(`${today}%`);
+      WHERE ${veDateSql('created_at')} = date(?)
+    `).get(today);
 
     // Total products & low stock
     const productsStats = db.prepare(`
@@ -2889,7 +2896,7 @@ app.get('/api/reports/dashboard', (req, res) => {
     `).get().total;
 
     // Expiring in next 60 days
-    const in60Days = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const in60Days = getVeDateStr(new Date(Date.now() + 60 * 24 * 60 * 60 * 1000));
     const expiringCount = db.prepare(`
       SELECT COUNT(*) as count FROM batches WHERE stock > 0 AND expiry_date <= ?
     `).get(in60Days).count;
@@ -2913,9 +2920,7 @@ app.get('/api/reports/dashboard', (req, res) => {
 // ==========================================
 app.get('/api/dashboard/overview', (req, res) => {
   try {
-    const now = new Date();
-    const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-    const in90Days = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const { daysInMonth, firstDayOfMonth, in90Days } = getVeMonthBounds();
 
     const settings = db.prepare('SELECT * FROM settings WHERE id = 1').get() || {};
     const rate = Number(settings.exchange_rate) || 85.0;
@@ -2930,7 +2935,7 @@ app.get('/api/dashboard/overview', (req, res) => {
         COALESCE(SUM(total), 0) as total_usd,
         COALESCE(SUM(total_bs), 0) as total_bs
       FROM sales
-      WHERE date(created_at) >= date(?)
+      WHERE ${veDateSql('created_at')} >= date(?)
     `).get(firstDayOfMonth);
 
     const customersStats = db.prepare(`
@@ -2953,7 +2958,7 @@ app.get('/api/dashboard/overview', (req, res) => {
       FROM sale_items si
       JOIN sales s ON si.sale_id = s.id
       JOIN products p ON si.product_id = p.id
-      WHERE date(s.created_at) >= date(?)
+      WHERE ${veDateSql('s.created_at')} >= date(?)
     `).get(firstDayOfMonth);
 
     const monthCogs = monthItems.total_cogs;
@@ -3007,16 +3012,15 @@ app.get('/api/dashboard/overview', (req, res) => {
       cashReconciliation.expectedCashBs = cashReconciliation.expectedCashUsd * rate;
     }
 
-    // 4. Daily timeline historical metrics (Days of current month)
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    // 4. Daily timeline historical metrics (Days of current month in Venezuela UTC-4)
     const salesByDayRaw = db.prepare(`
       SELECT 
-        CAST(strftime('%d', created_at) AS INTEGER) as day_num,
+        ${veDaySql('created_at')} as day_num,
         COALESCE(SUM(total), 0) as sales_usd,
         COUNT(*) as trans_count
       FROM sales
-      WHERE date(created_at) >= date(?)
-      GROUP BY strftime('%d', created_at)
+      WHERE ${veDateSql('created_at')} >= date(?)
+      GROUP BY ${veDaySql('created_at')}
     `).all(firstDayOfMonth);
 
     const salesByDayMap = {};
@@ -3115,12 +3119,12 @@ app.get('/api/reports/sales-detailed', (req, res) => {
     const params = [];
 
     if (startDate && endDate) {
-      query += ` WHERE date(s.created_at) BETWEEN ? AND ? `;
+      query += ` WHERE ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?) `;
       params.push(startDate, endDate);
     }
     query += ` ORDER BY s.id DESC LIMIT 200`;
 
-    const sales = db.prepare(query).all(...params);
+    const sales = attachSalePayments(db.prepare(query).all(...params));
 
     // Payment methods summary
     const methods = db.prepare(`
@@ -3317,13 +3321,13 @@ app.get('/api/reports/financial', (req, res) => {
     const params = [];
 
     if (startDate && endDate) {
-      dateFilter = `WHERE date(s.created_at) BETWEEN date(?) AND date(?)`;
+      dateFilter = `WHERE ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?)`;
       params.push(startDate, endDate);
     } else if (startDate) {
-      dateFilter = `WHERE date(s.created_at) >= date(?)`;
+      dateFilter = `WHERE ${veDateSql('s.created_at')} >= date(?)`;
       params.push(startDate);
     } else if (endDate) {
-      dateFilter = `WHERE date(s.created_at) <= date(?)`;
+      dateFilter = `WHERE ${veDateSql('s.created_at')} <= date(?)`;
       params.push(endDate);
     }
 
@@ -3411,10 +3415,10 @@ app.get('/api/reports/financial', (req, res) => {
       }))
       .sort((a, b) => b.total_usd - a.total_usd);
 
-    // 4. Daily timeline for chronological trend charts
+    // 4. Daily timeline for chronological trend charts (en hora Venezuela UTC-4)
     const dailyTimeline = db.prepare(`
       SELECT 
-        date(s.created_at) as sale_date,
+        ${veDateSql('s.created_at')} as sale_date,
         COUNT(s.id) as count,
         COALESCE(SUM(s.total), 0) as total_sales,
         COALESCE(SUM(s.tax), 0) as total_tax,
@@ -3423,12 +3427,12 @@ app.get('/api/reports/financial', (req, res) => {
           SELECT SUM(si2.quantity * CASE WHEN si2.unit_cost > 0 THEN si2.unit_cost ELSE p2.cost_price END)
           FROM sale_items si2
           JOIN products p2 ON si2.product_id = p2.id
-          WHERE si2.sale_id IN (SELECT id FROM sales WHERE date(created_at) = date(s.created_at))
+          WHERE si2.sale_id IN (SELECT id FROM sales WHERE ${veDateSql('created_at')} = ${veDateSql('s.created_at')})
         ), 0) as daily_cogs
       FROM sales s
       ${dateFilter}
-      GROUP BY date(s.created_at)
-      ORDER BY date(s.created_at) ASC
+      GROUP BY ${veDateSql('s.created_at')}
+      ORDER BY ${veDateSql('s.created_at')} ASC
     `).all(...params);
 
     // 5. Top Profitable Products in period
@@ -3514,7 +3518,7 @@ app.get('/api/reports/online-sales', (req, res) => {
     let params = [];
 
     if (startDate && endDate) {
-      whereClauses.push('date(o.created_at) BETWEEN ? AND ?');
+      whereClauses.push(`${veDateSql('o.created_at')} BETWEEN date(?) AND date(?)`);
       params.push(startDate, endDate);
     }
 
@@ -3547,6 +3551,7 @@ app.get('/api/reports/online-sales', (req, res) => {
     `);
 
     orders.forEach(order => {
+      order.created_at = toUtcIso(order.created_at);
       order.items = getItems.all(order.id);
     });
 

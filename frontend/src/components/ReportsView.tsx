@@ -9,6 +9,7 @@ import {
 import { Settings } from '../types';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
 import { getPaymentMethodDisplay, getCanonicalPaymentGroupKey } from '../utils/fiscalPayments';
+import { formatVeDate, formatVeDateTime, getVeDateStr, getVeQuickRange } from '../utils/veDate';
 import { InventoryReportView } from './InventoryReportView';
 import { OnlineOrdersReportView } from './OnlineOrdersReportView';
 
@@ -19,9 +20,9 @@ interface Props {
 export const ReportsView: React.FC<Props> = ({ settings }) => {
   const [selectedReport, setSelectedReport] = useState<'HUB' | 'FINANCIAL' | 'INVENTORY' | 'ONLINE'>('HUB');
 
-  const now = new Date();
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-  const todayStr = now.toISOString().split('T')[0];
+  const initialVeRange = getVeQuickRange('MONTH');
+  const firstDayOfMonth = initialVeRange.start;
+  const todayStr = initialVeRange.end;
 
   const [startDate, setStartDate] = useState(firstDayOfMonth);
   const [endDate, setEndDate] = useState(todayStr);
@@ -51,7 +52,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
   const [showManualNcModal, setShowManualNcModal] = useState<boolean>(false);
   const [manualNcNumber, setManualNcNumber] = useState<string>('');
   const [manualNcSerial, setManualNcSerial] = useState<string>('ZZP0014899');
-  const [manualNcDate, setManualNcDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [manualNcDate, setManualNcDate] = useState<string>(getVeDateStr());
   const [manualNcConcept, setManualNcConcept] = useState<string>('Devolución de medicamentos');
   const [manualNcAmountUsd, setManualNcAmountUsd] = useState<string>('');
   const [manualNcAmountBs, setManualNcAmountBs] = useState<string>('');
@@ -312,31 +313,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
 
   const setQuickRange = (type: 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'PREV_MONTH' | 'ALL') => {
     setQuickFilter(type);
-    const curr = new Date();
-    let s = '';
-    let e = curr.toISOString().split('T')[0];
-
-    if (type === 'TODAY') {
-      s = e;
-    } else if (type === 'YESTERDAY') {
-      const yest = new Date(curr.getTime() - 24 * 60 * 60 * 1000);
-      s = yest.toISOString().split('T')[0];
-      e = s;
-    } else if (type === 'WEEK') {
-      const lastWeek = new Date(curr.getTime() - 7 * 24 * 60 * 60 * 1000);
-      s = lastWeek.toISOString().split('T')[0];
-    } else if (type === 'MONTH') {
-      s = new Date(curr.getFullYear(), curr.getMonth(), 1).toISOString().split('T')[0];
-    } else if (type === 'PREV_MONTH') {
-      const prevFirst = new Date(curr.getFullYear(), curr.getMonth() - 1, 1).toISOString().split('T')[0];
-      const prevLast = new Date(curr.getFullYear(), curr.getMonth(), 0).toISOString().split('T')[0];
-      s = prevFirst;
-      e = prevLast;
-    } else if (type === 'ALL') {
-      s = '';
-      e = '';
-    }
-
+    const { start: s, end: e } = getVeQuickRange(type);
     setStartDate(s);
     setEndDate(e);
     fetchFinancialReport(s, e);
@@ -585,7 +562,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
           </div>
           <div className="text-right text-xs">
             <p className="font-mono font-bold">Período: {startDate || 'Inicio'} hasta {endDate || 'Hoy'}</p>
-            <p className="text-slate-500">Emitido: {new Date().toLocaleString()}</p>
+            <p className="text-slate-500">Emitido: {formatVeDateTime()}</p>
             <p className="text-slate-500">Tasa de Cambio Oficial: Bs. {rate.toFixed(2)}</p>
           </div>
         </div>
@@ -1065,7 +1042,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                           {inv.invoice_number}
                         </td>
                         <td className="py-2.5 px-3 text-slate-400">
-                          {new Date(inv.created_at).toLocaleDateString()}
+                          {formatVeDate(inv.created_at)}
                         </td>
                         <td className="py-2.5 px-3">
                           <span className="font-bold text-white">{inv.customer_name || 'Consumidor Final'}</span>
@@ -1212,7 +1189,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
               const rows = matchedRows.map(({ inv, paidUsd, paidBs, references }) => [
                 inv.invoice_number || `FAC-${inv.id}`,
                 inv.fiscal_invoice_number ? `SENIAT #${inv.fiscal_invoice_number}` : 'No fiscal',
-                new Date(inv.created_at).toLocaleString('es-VE'),
+                formatVeDateTime(inv.created_at),
                 inv.customer_name || 'Consumidor Final',
                 inv.customer_id_number || 'V-00000000',
                 inv.employee_name || 'Cajero',
@@ -1315,7 +1292,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                                 )}
                               </td>
                               <td className="py-2.5 px-3 text-slate-400 text-[11px] whitespace-nowrap">
-                                {new Date(inv.created_at).toLocaleString('es-VE')}
+                                {formatVeDateTime(inv.created_at)}
                               </td>
                               <td className="py-2.5 px-3 font-semibold text-white">
                                 {inv.customer_name || 'Consumidor Final'}
@@ -1472,7 +1449,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
             return [
               inv.invoice_number,
               inv.fiscal_invoice_number ? `SENIAT #${inv.fiscal_invoice_number}` : 'No fiscal',
-              new Date(inv.created_at).toLocaleString('es-VE'),
+              formatVeDateTime(inv.created_at),
               inv.customer_name || 'Consumidor Final',
               inv.customer_id_number || '-',
               inv.employee_name || 'Cajero',
@@ -1596,7 +1573,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
                           )}
                         </td>
                         <td className="py-2.5 px-4 text-slate-400 text-[11px] whitespace-nowrap">
-                          {new Date(inv.created_at).toLocaleString('es-VE')}
+                          {formatVeDateTime(inv.created_at)}
                         </td>
                         <td className="py-2.5 px-4 font-semibold text-white">
                           {inv.customer_name || 'Consumidor Final'}
@@ -1699,7 +1676,7 @@ export const ReportsView: React.FC<Props> = ({ settings }) => {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Fecha de Factura:</span>
-                <span className="font-mono text-slate-300">{new Date(saleToVoid.created_at).toLocaleString('es-VE')}</span>
+                <span className="font-mono text-slate-300">{formatVeDateTime(saleToVoid.created_at)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Total a Revertir:</span>

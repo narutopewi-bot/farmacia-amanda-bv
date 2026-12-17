@@ -19,6 +19,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { OnlineOrder, Settings } from '../types';
+import { formatVeDate, formatVeTime } from '../utils/veDate';
 
 interface OnlineSalesReportData {
   orders: (OnlineOrder & {
@@ -420,7 +421,7 @@ export const OnlineOrdersReportView: React.FC<Props> = ({ settings, onBack }) =>
                           {order.order_number}
                         </div>
                         <div className="text-[10px] text-slate-400 mt-0.5">
-                          {new Date(order.created_at).toLocaleDateString()} {new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {formatVeDate(order.created_at)} {formatVeTime(order.created_at)}
                         </div>
                       </td>
 

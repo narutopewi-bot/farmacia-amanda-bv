@@ -16,6 +16,7 @@ import {
   mapSalePaymentsToFiscal,
   getPaymentMethodDisplay
 } from '../utils/fiscalPayments';
+import { formatVeDateTime } from '../utils/veDate';
 
 interface ExtraFiscalPaymentLine {
   code: string;
@@ -3076,7 +3077,7 @@ export const PosView: React.FC<PosViewProps> = ({
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-slate-400 text-[11px] whitespace-nowrap">
-                            {new Date(s.created_at).toLocaleString('es-VE')}
+                            {formatVeDateTime(s.created_at)}
                           </td>
                           <td className="py-2.5 px-3 text-slate-300 font-medium">
                             {s.customer_name || 'CONSUMIDOR FINAL'}

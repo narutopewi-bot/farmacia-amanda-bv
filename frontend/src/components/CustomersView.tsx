@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Users, Plus, Search, DollarSign, CreditCard, Receipt, CheckCircle, X, AlertCircle } from 'lucide-react';
 import { Customer } from '../types';
+import { formatVeDateTime } from '../utils/veDate';
 
 interface CustomersViewProps {
   customers: Customer[];
@@ -460,7 +461,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({ customers, onRefre
                       <div>
                         <span className="font-bold text-emerald-400">+${p.amount.toFixed(2)}</span>
                         <span className="text-slate-400 ml-2">({p.payment_method})</span>
-                        <p className="text-[9px] text-slate-500">{new Date(p.created_at).toLocaleString()} - Por: {p.employee_name || 'Cajero'}</p>
+                        <p className="text-[9px] text-slate-500">{formatVeDateTime(p.created_at)} - Por: {p.employee_name || 'Cajero'}</p>
                       </div>
                       <span className="text-[10px] bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 font-semibold px-2 py-0.5 rounded">
                         Abono Aplicado

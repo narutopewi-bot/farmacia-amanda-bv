@@ -16,6 +16,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { Customer, Employee } from '../types';
+import { formatVeDate, formatVeDateTime } from '../utils/veDate';
 
 interface CreditsViewProps {
   employees: Employee[];
@@ -353,9 +354,9 @@ export const CreditsView: React.FC<CreditsViewProps> = ({ employees, onRefresh }
                       {/* Última Actividad */}
                       <td className="p-3.5 text-center text-[10px] text-slate-400">
                         {c.last_payment_date ? (
-                          <div>Abono: {new Date(c.last_payment_date).toLocaleDateString()}</div>
+                          <div>Abono: {formatVeDate(c.last_payment_date)}</div>
                         ) : c.last_credit_sale_date ? (
-                          <div>Compra: {new Date(c.last_credit_sale_date).toLocaleDateString()}</div>
+                          <div>Compra: {formatVeDate(c.last_credit_sale_date)}</div>
                         ) : (
                           <div>Sin compras recientes</div>
                         )}
@@ -518,7 +519,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({ employees, onRefresh }
                       <div key={s.id} className="p-2 bg-[#0f172a] border border-slate-800 rounded-lg flex justify-between items-center text-[11px]">
                         <div>
                           <span className="font-bold text-white font-mono">{s.invoice_number}</span>
-                          <span className="text-slate-400 ml-2">{new Date(s.created_at).toLocaleString()}</span>
+                          <span className="text-slate-400 ml-2">{formatVeDateTime(s.created_at)}</span>
                         </div>
                         <div className="font-bold font-mono text-red-400">
                           ${Number(s.total).toFixed(2)}
@@ -542,7 +543,7 @@ export const CreditsView: React.FC<CreditsViewProps> = ({ employees, onRefresh }
                           <span className="font-bold text-emerald-400 font-mono">+${Number(p.amount).toFixed(2)}</span>
                           <span className="text-slate-400 ml-2">({p.payment_method})</span>
                           {p.notes && <span className="text-slate-400 ml-2 italic">"{p.notes}"</span>}
-                          <p className="text-[10px] text-slate-500">{new Date(p.created_at).toLocaleString()} · Cajero: {p.employee_name || 'Cajero'}</p>
+                          <p className="text-[10px] text-slate-500">{formatVeDateTime(p.created_at)} · Cajero: {p.employee_name || 'Cajero'}</p>
                         </div>
                         <span className="text-[10px] bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 font-extrabold px-2 py-0.5 rounded">
                           Abonado

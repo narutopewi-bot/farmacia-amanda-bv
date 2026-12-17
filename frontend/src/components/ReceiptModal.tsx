@@ -3,6 +3,7 @@ import { X, CheckCircle2, FileText, Loader2 } from 'lucide-react';
 import { Sale, Settings } from '../types';
 import { mapSaleItemsToFiscal } from '../utils/fiscal';
 import { getPaymentMethodDisplay, mapSalePaymentsToFiscal } from '../utils/fiscalPayments';
+import { formatVeDateTime } from '../utils/veDate';
 
 interface ReceiptModalProps {
   sale: Sale | null;
@@ -168,7 +169,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, settings, auto
             </div>
             <div className="flex justify-between">
               <span>Fecha / Hora:</span>
-              <span>{new Date(sale.created_at || Date.now()).toLocaleString()}</span>
+              <span>{formatVeDateTime(sale.created_at || Date.now())}</span>
             </div>
             <div className="flex justify-between">
               <span>Tasa Oficial BCV:</span>
