@@ -2144,14 +2144,91 @@ function calcularMetricasCaja(caja) {
   const isCerrada = (caja.status === 'CLOSED' || caja.estado === 'cerrada');
   const tasaTurno = isCerrada ? tasaCierre : tasaOficial;
 
-  // 1. Facturas / Ventas asociadas a la caja
+  // 1. Facturas / Ventas asociadas a la caja (excluyendo anuladas)
   const sales = db.prepare(`
     SELECT s.*, c.name as customer_name
     FROM sales s
     LEFT JOIN customers c ON s.customer_id = c.id
     WHERE s.cash_register_id = ?
+      AND COALESCE(s.status, 'PAID') != 'VOIDED'
     ORDER BY s.id DESC
   `).all(caja.id);
+
+  // Mapa completo con TODOS los métodos del sistema (ZELLE + 01..24 ACLAS PP9-PLUS)
+  const methodCatalog = [
+    ...FISCAL_PAYMENT_METHODS.slice(0, 14).map(m => ({
+      group_key: m.code,
+      fiscal_code: m.code,
+      payment_method: m.key,
+      label: `${m.code} · ${m.label}`,
+      currency: m.currency || 'BS',
+      is_primary: Boolean(m.primary)
+    })),
+    {
+      group_key: 'ZELLE',
+      fiscal_code: '14',
+      payment_method: 'ZELLE_USD',
+      label: 'Zelle ($ USD)',
+      currency: 'USD',
+      is_primary: true
+    },
+    ...FISCAL_PAYMENT_METHODS.slice(14).map(m => ({
+      group_key: m.code,
+      fiscal_code: m.code,
+      payment_method: m.key,
+      label: `${m.code} · ${m.label}`,
+      currency: m.currency || 'BS',
+      is_primary: Boolean(m.primary)
+    }))
+  ];
+
+  const metodosMap = new Map();
+  for (const def of methodCatalog) {
+    metodosMap.set(def.group_key, {
+      ...def,
+      count: 0,
+      ventas_usd: 0,
+      ventas_bs: 0,
+      abonos_usd: 0,
+      abonos_bs: 0,
+      total_usd: 0,
+      total_bs: 0,
+      _txIds: new Set()
+    });
+  }
+
+  const addMethodAmount = (rawMethod, rawCurrency, amtUsd, amtBs, txTag, isAbono = false) => {
+    const grp = getCanonicalPaymentGroup(rawMethod, rawCurrency || 'BS');
+    if (!metodosMap.has(grp.group_key)) {
+      metodosMap.set(grp.group_key, {
+        group_key: grp.group_key,
+        fiscal_code: grp.fiscal_code,
+        payment_method: grp.payment_method,
+        label: `${grp.fiscal_code} · ${grp.payment_method}`,
+        currency: grp.currency || 'BS',
+        is_primary: false,
+        count: 0,
+        ventas_usd: 0,
+        ventas_bs: 0,
+        abonos_usd: 0,
+        abonos_bs: 0,
+        total_usd: 0,
+        total_bs: 0,
+        _txIds: new Set()
+      });
+    }
+    const entry = metodosMap.get(grp.group_key);
+    entry._txIds.add(txTag);
+    if (isAbono) {
+      entry.abonos_usd += amtUsd;
+      entry.abonos_bs += amtBs;
+    } else {
+      entry.ventas_usd += amtUsd;
+      entry.ventas_bs += amtBs;
+    }
+    entry.total_usd += amtUsd;
+    entry.total_bs += amtBs;
+  };
 
   let ventas_efectivo = 0;
   let ventas_zelle = 0;
@@ -2179,6 +2256,7 @@ function calcularMetricasCaja(caja) {
         const bucket = classifyPaymentMethod(p.payment_method);
         const amtUsd = Number(p.amount_usd) || 0;
         const amtBs = Number(p.amount_bs) || (amtUsd * saleRate);
+        addMethodAmount(p.payment_method, p.currency || 'BS', amtUsd, amtBs, `sale-${s.id}`, false);
 
         if (bucket === 'efectivo') {
           ventas_efectivo += amtUsd;
@@ -2196,6 +2274,9 @@ function calcularMetricasCaja(caja) {
         }
       }
     } else {
+      const fallbackMethod = s.is_credit ? 'CREDITO' : s.payment_method;
+      const fallbackCurrency = (fallbackMethod === 'DIVISAS' || fallbackMethod === 'CASH_USD' || fallbackMethod === 'ZELLE_USD' || s.is_credit) ? 'USD' : 'BS';
+      addMethodAmount(fallbackMethod, fallbackCurrency, saleTotUsd, saleTotBs, `sale-${s.id}`, false);
       const bucket = s.is_credit ? 'credito' : classifyPaymentMethod(s.payment_method);
       if (bucket === 'efectivo') {
         ventas_efectivo += saleTotUsd;
@@ -2238,6 +2319,8 @@ function calcularMetricasCaja(caja) {
     const amtBs = Number(a.amount_bs) || (amtUsd * tasaTurno);
     total_abonos += amtUsd;
     total_abonos_bs += amtBs;
+    const aCurr = (a.payment_method === 'DIVISAS' || a.payment_method === 'CASH_USD' || String(a.payment_method || '').toUpperCase().includes('ZELLE')) ? 'USD' : 'BS';
+    addMethodAmount(a.payment_method, aCurr, amtUsd, amtBs, `abono-${a.id}`, true);
 
     const bucket = classifyPaymentMethod(a.payment_method);
     if (bucket === 'efectivo') {
@@ -2259,6 +2342,22 @@ function calcularMetricasCaja(caja) {
 
   const total_esperado_efectivo = Number((montoAperturaUsd + ventas_efectivo + abonos_efectivo).toFixed(2));
   const total_esperado_general = Number((montoAperturaUsd + (total_ventas - ventas_credito) + total_abonos).toFixed(2));
+
+  const desglose_metodos = Array.from(metodosMap.values()).map((entry) => ({
+    group_key: entry.group_key,
+    fiscal_code: entry.fiscal_code,
+    payment_method: entry.payment_method,
+    label: entry.label,
+    currency: entry.currency,
+    is_primary: entry.is_primary,
+    count: entry._txIds.size,
+    ventas_usd: Number(entry.ventas_usd.toFixed(2)),
+    ventas_bs: Number(entry.ventas_bs.toFixed(2)),
+    abonos_usd: Number(entry.abonos_usd.toFixed(2)),
+    abonos_bs: Number(entry.abonos_bs.toFixed(2)),
+    total_usd: Number(entry.total_usd.toFixed(2)),
+    total_bs: Number(entry.total_bs.toFixed(2))
+  }));
 
   return {
     ...caja,
@@ -2287,6 +2386,7 @@ function calcularMetricasCaja(caja) {
     total_abonos_bs: Number(total_abonos_bs.toFixed(2)),
     total_esperado_efectivo,
     total_esperado_general,
+    desglose_metodos,
     salesList: sales,
     abonosList: abonos
   };
@@ -2365,7 +2465,8 @@ function serializarCaja(cajaRow, detalle = false) {
     diferencia_general: Number(m.diferencia_general || 0),
 
     observaciones_apertura: m.observaciones_apertura || m.notes || '',
-    observaciones_cierre: m.observaciones_cierre || ''
+    observaciones_cierre: m.observaciones_cierre || '',
+    desglose_metodos: m.desglose_metodos || []
   };
 
   if (detalle) {

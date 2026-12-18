@@ -7,22 +7,47 @@ import {
   Unlock,
   Printer,
   Receipt,
-  FileText,
   X,
   AlertTriangle,
   CheckCircle2,
   DollarSign,
   CreditCard,
-  Send,
   Smartphone,
   Layers,
-  ArrowRight,
   Calculator,
   Calendar,
   UserCheck,
-  TrendingUp
+  TrendingUp,
+  Banknote,
+  Zap,
+  Landmark,
+  Fingerprint,
+  Ticket,
+  FileCheck2,
+  FileMinus,
+  ShieldCheck,
+  ArrowDownCircle,
+  CircleDollarSign,
+  Wallet
 } from 'lucide-react';
 import { Employee } from '../types';
+import { FISCAL_PAYMENT_METHODS } from '../utils/fiscalPayments';
+
+export interface CajaMetodoDetalle {
+  group_key: string;
+  fiscal_code: string;
+  payment_method: string;
+  label: string;
+  currency: string;
+  is_primary?: boolean;
+  count: number;
+  ventas_usd: number;
+  ventas_bs: number;
+  abonos_usd: number;
+  abonos_bs: number;
+  total_usd: number;
+  total_bs: number;
+}
 
 export interface Caja {
   id: number;
@@ -69,6 +94,7 @@ export interface Caja {
   diferencia_general: number;
   observaciones_apertura: string;
   observaciones_cierre: string;
+  desglose_metodos?: CajaMetodoDetalle[];
   facturas?: any[];
   abonos_lista?: any[];
 }
@@ -85,6 +111,212 @@ interface EstadoCajaGlobal {
 interface CashRegisterViewProps {
   employees: Employee[];
 }
+
+const SYSTEM_METHOD_CATALOG: Omit<CajaMetodoDetalle, 'count' | 'ventas_usd' | 'ventas_bs' | 'abonos_usd' | 'abonos_bs' | 'total_usd' | 'total_bs'>[] = [
+  ...FISCAL_PAYMENT_METHODS.slice(0, 14).map((m) => ({
+    group_key: m.code,
+    fiscal_code: m.code,
+    payment_method: m.key,
+    label: m.label,
+    currency: m.defaultCurrency,
+    is_primary: Boolean(m.isPrimary)
+  })),
+  {
+    group_key: 'ZELLE',
+    fiscal_code: '14',
+    payment_method: 'ZELLE_USD',
+    label: 'Zelle ($ USD)',
+    currency: 'USD',
+    is_primary: true
+  },
+  ...FISCAL_PAYMENT_METHODS.slice(14).map((m) => ({
+    group_key: m.code,
+    fiscal_code: m.code,
+    payment_method: m.key,
+    label: m.label,
+    currency: m.defaultCurrency,
+    is_primary: Boolean(m.isPrimary)
+  }))
+];
+
+function buildAllPaymentMethods(cajasList: Caja[]): CajaMetodoDetalle[] {
+  const map = new Map<string, CajaMetodoDetalle>();
+  for (const def of SYSTEM_METHOD_CATALOG) {
+    map.set(def.group_key, {
+      ...def,
+      count: 0,
+      ventas_usd: 0,
+      ventas_bs: 0,
+      abonos_usd: 0,
+      abonos_bs: 0,
+      total_usd: 0,
+      total_bs: 0
+    });
+  }
+
+  for (const c of cajasList) {
+    if (Array.isArray(c.desglose_metodos) && c.desglose_metodos.length > 0) {
+      for (const m of c.desglose_metodos) {
+        const existing = map.get(m.group_key);
+        if (existing) {
+          existing.count += Number(m.count) || 0;
+          existing.ventas_usd += Number(m.ventas_usd) || 0;
+          existing.ventas_bs += Number(m.ventas_bs) || 0;
+          existing.abonos_usd += Number(m.abonos_usd) || 0;
+          existing.abonos_bs += Number(m.abonos_bs) || 0;
+          existing.total_usd += Number(m.total_usd) || 0;
+          existing.total_bs += Number(m.total_bs) || 0;
+        } else {
+          map.set(m.group_key, { ...m });
+        }
+      }
+    } else {
+      // Fallback para turnos legacy sin desglose_metodos
+      const addLegacy = (key: string, usd: number, bs: number) => {
+        const item = map.get(key);
+        if (!item) return;
+        item.total_usd += usd;
+        item.total_bs += bs;
+        item.ventas_usd += usd;
+        item.ventas_bs += bs;
+      };
+      addLegacy('01', Number(c.ventas_efectivo || 0) + Number(c.abonos_efectivo || 0), Number(c.ventas_efectivo_bs || 0) + Number(c.abonos_efectivo_bs || 0));
+      addLegacy('ZELLE', Number(c.ventas_zelle || 0) + Number(c.abonos_zelle || 0), 0);
+      addLegacy('07', Number(c.ventas_pagomovil || 0) + Number(c.abonos_pagomovil || 0), Number(c.ventas_pagomovil_bs || 0) + Number(c.abonos_pagomovil_bs || 0));
+      addLegacy('04', Number(c.ventas_punto || 0) + Number(c.abonos_punto || 0), Number(c.ventas_punto_bs || 0) + Number(c.abonos_punto_bs || 0));
+      addLegacy('10', Number(c.ventas_credito || 0), 0);
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+function getMethodVisualStyle(groupKey: string, hasActivity: boolean) {
+  let cardTone = 'bg-[#0f172a] border-slate-800';
+  let titleColor = 'text-slate-300';
+  let badgeTone = 'bg-slate-800 text-slate-300 border-slate-700';
+  let iconWrap = 'bg-slate-800 text-slate-300 border-slate-700';
+  let IconComp: React.ElementType = CreditCard;
+
+  if (groupKey === '01' || groupKey === '13') {
+    IconComp = groupKey === '13' ? RefreshCw : Banknote;
+    titleColor = 'text-teal-300';
+    badgeTone = 'bg-teal-950/60 text-teal-300 border-teal-800/80';
+    iconWrap = 'bg-teal-950/60 text-teal-400 border-teal-800/80';
+    if (hasActivity) cardTone = 'bg-teal-950/30 border-teal-800/80';
+  } else if (groupKey === '14' || Number(groupKey) >= 20) {
+    IconComp = groupKey === '14' ? DollarSign : CircleDollarSign;
+    titleColor = 'text-emerald-300';
+    badgeTone = 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80';
+    iconWrap = 'bg-emerald-950/70 text-emerald-400 border-emerald-800/80';
+    if (hasActivity) cardTone = 'bg-emerald-950/30 border-emerald-800/80';
+  } else if (groupKey === 'ZELLE') {
+    IconComp = Zap;
+    titleColor = 'text-purple-300';
+    badgeTone = 'bg-purple-950/70 text-purple-300 border-purple-800/80';
+    iconWrap = 'bg-purple-950/70 text-purple-400 border-purple-800/80';
+    if (hasActivity) cardTone = 'bg-purple-950/30 border-purple-800/80';
+  } else if (groupKey === '04' || groupKey === '03' || ['15', '16', '17', '18'].includes(groupKey)) {
+    IconComp = CreditCard;
+    titleColor = groupKey === '03' ? 'text-indigo-300' : 'text-amber-300';
+    badgeTone = groupKey === '03'
+      ? 'bg-indigo-950/30 text-indigo-300 border-indigo-800/80'
+      : 'bg-amber-950/70 text-amber-300 border-amber-800/80';
+    iconWrap = groupKey === '03'
+      ? 'bg-indigo-950/30 text-indigo-400 border-indigo-800/80'
+      : 'bg-amber-950/70 text-amber-400 border-amber-800/80';
+    if (hasActivity) {
+      cardTone = groupKey === '03' ? 'bg-indigo-950/30 border-indigo-800/80' : 'bg-amber-950/30 border-amber-800/80';
+    }
+  } else if (groupKey === '06') {
+    IconComp = Fingerprint;
+    titleColor = 'text-blue-300';
+    badgeTone = 'bg-blue-950/70 text-blue-300 border-blue-800/80';
+    iconWrap = 'bg-blue-950/70 text-blue-400 border-blue-800/80';
+    if (hasActivity) cardTone = 'bg-blue-950/30 border-blue-800/80';
+  } else if (groupKey === '07' || groupKey === '08' || groupKey === '09') {
+    IconComp = groupKey === '07' ? Smartphone : groupKey === '08' ? Landmark : ArrowDownCircle;
+    titleColor = 'text-blue-300';
+    badgeTone = 'bg-blue-950/70 text-blue-300 border-blue-800/80';
+    iconWrap = 'bg-blue-950/70 text-blue-400 border-blue-800/80';
+    if (hasActivity) cardTone = 'bg-blue-950/30 border-blue-800/80';
+  } else if (groupKey === '10' || groupKey === '11') {
+    IconComp = groupKey === '10' ? UserCheck : FileMinus;
+    titleColor = 'text-rose-300';
+    badgeTone = 'bg-rose-950/60 text-rose-300 border-rose-800/80';
+    iconWrap = 'bg-rose-950/60 text-rose-400 border-rose-800/80';
+    if (hasActivity) cardTone = 'bg-rose-950/30 border-rose-800/80';
+  } else if (groupKey === '05' || groupKey === '19') {
+    IconComp = Ticket;
+    titleColor = 'text-amber-300';
+    badgeTone = 'bg-amber-950/70 text-amber-300 border-amber-800/80';
+    iconWrap = 'bg-amber-950/70 text-amber-400 border-amber-800/80';
+    if (hasActivity) cardTone = 'bg-amber-950/30 border-amber-800/80';
+  } else if (groupKey === '02') {
+    IconComp = FileCheck2;
+    titleColor = 'text-blue-300';
+    badgeTone = 'bg-blue-950/70 text-blue-300 border-blue-800/80';
+    iconWrap = 'bg-blue-950/70 text-blue-400 border-blue-800/80';
+    if (hasActivity) cardTone = 'bg-blue-950/30 border-blue-800/80';
+  } else if (groupKey === '12') {
+    IconComp = ShieldCheck;
+    titleColor = 'text-purple-300';
+    badgeTone = 'bg-purple-950/70 text-purple-300 border-purple-800/80';
+    iconWrap = 'bg-purple-950/70 text-purple-400 border-purple-800/80';
+    if (hasActivity) cardTone = 'bg-purple-950/30 border-purple-800/80';
+  }
+
+  return { cardTone, titleColor, badgeTone, iconWrap, IconComp };
+}
+
+const MethodBreakdownGrid: React.FC<{
+  methods: CajaMetodoDetalle[];
+  tasaBcv: number;
+  compact?: boolean;
+}> = ({ methods, tasaBcv, compact = false }) => {
+  return (
+    <div className={`grid grid-cols-2 sm:grid-cols-3 ${compact ? 'lg:grid-cols-4 xl:grid-cols-5' : 'lg:grid-cols-5'} gap-2.5`}>
+      {methods.map((m) => {
+        const hasActivity = m.total_usd > 0.001 || m.total_bs > 0.001 || m.count > 0;
+        const style = getMethodVisualStyle(m.group_key, hasActivity);
+        const Icon = style.IconComp;
+        const displayBs = m.total_bs > 0 ? m.total_bs : m.total_usd * (tasaBcv || 1);
+
+        return (
+          <div
+            key={m.group_key}
+            className={`p-3 rounded-2xl border transition flex flex-col justify-between gap-2 ${style.cardTone} ${
+              hasActivity ? 'shadow-sm ring-1 ring-emerald-500/20' : 'opacity-85'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 ${style.iconWrap}`}>
+                  <Icon className="w-3.5 h-3.5" />
+                </div>
+                <span className={`text-[10px] font-black uppercase leading-tight line-clamp-2 ${style.titleColor}`}>
+                  {m.label}
+                </span>
+              </div>
+              <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full border shrink-0 font-mono ${style.badgeTone}`}>
+                {m.count}
+              </span>
+            </div>
+
+            <div>
+              <span className="text-base sm:text-lg font-black text-white font-mono block leading-none">
+                ${m.total_usd.toFixed(2)}
+              </span>
+              <span className="text-[11px] font-extrabold text-slate-300 font-mono block mt-1">
+                Bs. {displayBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees }) => {
   const [estadoGlobal, setEstadoGlobal] = useState<EstadoCajaGlobal>({
@@ -259,7 +491,6 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
         setShowCloseModal(false);
         showToast(`¡Turno #${data.caja.numero} de ${data.caja.nombre_caja} cerrado con éxito!`, 'success');
         await reloadAll();
-        // Abrir automáticamente comprobante de cierre
         setCajaTicket(data.caja);
         setShowTicketModal(true);
       } else {
@@ -305,18 +536,25 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   const abiertas = estadoGlobal.cajas_abiertas || [];
   const totFondoUSD = abiertas.reduce((acc, c) => acc + (c.monto_apertura_usd || 0), 0);
   const totEfectivoUSD = abiertas.reduce((acc, c) => acc + (c.ventas_efectivo || 0) + (c.abonos_efectivo || 0), 0);
-  const totZelleUSD = abiertas.reduce((acc, c) => acc + (c.ventas_zelle || 0) + (c.abonos_zelle || 0), 0);
-  const totTransfUSD = abiertas.reduce((acc, c) => acc + (c.ventas_pagomovil || 0) + (c.abonos_pagomovil || 0), 0);
-  const totTransfBS = abiertas.reduce((acc, c) => acc + (c.ventas_pagomovil_bs || ((c.ventas_pagomovil || 0) * (estadoGlobal.tasa_bcv || 1))), 0);
-  const totPuntoUSD = abiertas.reduce((acc, c) => acc + (c.ventas_punto || 0) + (c.abonos_punto || 0), 0);
-  const totPuntoBS = abiertas.reduce((acc, c) => acc + (c.ventas_punto_bs || ((c.ventas_punto || 0) * (estadoGlobal.tasa_bcv || 1))), 0);
   const totVentasUSD = abiertas.reduce((acc, c) => acc + (c.total_ventas || 0), 0);
+  const totAbonosUSD = abiertas.reduce((acc, c) => acc + (c.total_abonos || 0), 0);
   const totGavetaUSD = abiertas.reduce((acc, c) => acc + (c.total_esperado_efectivo || 0), 0);
+  const totEsperadoGeneralUSD = abiertas.reduce((acc, c) => acc + (c.total_esperado_general || 0), 0);
+
+  const consolidatedMethods = useMemo(() => buildAllPaymentMethods(abiertas), [abiertas]);
 
   // Cálculos dinámicos en Modal de Cierre
   const esperadoCierre = cajaACerrar ? cajaACerrar.total_esperado_efectivo : 0;
   const declaradoEfectivoNum = parseFloat(decEfectivo) || 0;
   const difCierre = decEfectivo === '' ? 0 : Number((declaradoEfectivoNum - esperadoCierre).toFixed(2));
+  const cierreMethods = useMemo(
+    () => (cajaACerrar ? buildAllPaymentMethods([cajaACerrar]) : []),
+    [cajaACerrar]
+  );
+  const ticketMethods = useMemo(
+    () => (cajaTicket ? buildAllPaymentMethods([cajaTicket]) : []),
+    [cajaTicket]
+  );
 
   // Totales de historial
   const sumFondoHist = historialFiltrado.reduce((acc, c) => acc + (c.monto_apertura_usd || 0), 0);
@@ -344,32 +582,32 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
       {/* CABECERA PRINCIPAL */}
       <div className="bg-[#0b1120] p-5 rounded-2xl shadow-lg border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center space-x-3.5">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shadow-inner">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center shadow-inner">
             <Vault className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg sm:text-xl font-black text-white tracking-tight">Control de Cajas y Turnos</h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-950/70 text-emerald-300 border border-emerald-700/60">
                 PROLAGO ARCHITECTURE
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Gestión de aperturas multi-terminal, arqueo en vivo, cierres de turno y ticket térmico 80mm
+              Arqueo en vivo de los 25 métodos de pago del sistema, cierres con iconos e impresión térmica 80mm
             </p>
           </div>
         </div>
 
         <div className="flex items-center space-x-2.5">
           <div className="hidden md:flex items-center px-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs font-bold text-slate-300">
-            <span className="text-slate-500 mr-1.5">Tasa BCV:</span>
+            <span className="text-slate-400 mr-1.5">Tasa BCV:</span>
             <strong className="text-emerald-400 font-mono">Bs. {estadoGlobal.tasa_bcv.toFixed(2)}</strong>
           </div>
 
           <button
             onClick={reloadAll}
             disabled={loading}
-            className="px-3.5 py-2.5 bg-slate-800/80 hover:bg-slate-800 text-slate-300 border border-slate-700/60 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+            className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
             <span>Actualizar</span>
@@ -387,7 +625,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
             ) : (
               <>
                 <Plus className="w-4 h-4" />
-                <span>+ Abrir Otra Caja</span>
+                <span>Abrir Otra Caja</span>
               </>
             )}
           </button>
@@ -399,94 +637,123 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
         /* BANNER DE CAJAS CERRADAS */
         <div className="bg-gradient-to-br from-[#0b1120] via-[#0f172a] to-slate-900 text-white p-6 sm:p-8 rounded-3xl shadow-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 bg-rose-500/10 text-rose-400 border border-rose-500/20 rounded-full text-xs font-black uppercase tracking-wider">
-              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span>
+            <div className="inline-flex items-center space-x-2 px-3 py-1 bg-rose-500/15 text-rose-300 border border-rose-500/30 rounded-full text-xs font-black uppercase tracking-wider">
+              <Lock className="w-3.5 h-3.5" />
               <span>Todas las Cajas Cerradas</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
               No hay ningún turno de caja activo en el sistema
             </h2>
-            <p className="text-slate-400 text-xs sm:text-sm max-w-xl">
+            <p className="text-slate-300 text-xs sm:text-sm max-w-xl">
               Para registrar cobros y emitir ventas en el Punto de Venta (POS), debe abrir un turno (Caja 1, Caja 2, Caja 3, etc.) e ingresar el fondo base para vueltos.
             </p>
           </div>
 
           <button
             onClick={handleOpenModalAbrir}
-            className="px-6 py-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm rounded-2xl shadow-xl shadow-emerald-500/20 transition flex items-center justify-center space-x-2 shrink-0 cursor-pointer"
+            className="px-6 py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm rounded-2xl shadow-xl shadow-emerald-600/30 transition flex items-center justify-center space-x-2 shrink-0 cursor-pointer"
           >
             <Unlock className="w-4 h-4" />
             <span>ABRIR CAJA AHORA</span>
           </button>
         </div>
       ) : (
-        /* AL MENOS UNA CAJA ABIERTA (CONSOLIDADO + TARJETAS INDIVIDUALES) */
         <div className="space-y-6">
           {/* TARJETA PRINCIPAL: CAJA GENERAL CONSOLIDADA */}
-          <div className="bg-gradient-to-br from-[#070b14] via-[#0b1324] to-[#042f20] text-white rounded-3xl shadow-2xl border-2 border-emerald-500/40 p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-              <div className="space-y-1">
+          <div className="bg-[#0b1120] rounded-3xl shadow-xl border-2 border-emerald-500/40 overflow-hidden">
+            {/* Hero Header Esmeralda (mismo contraste nítido en Claro y Oscuro) */}
+            <div className="p-5 bg-gradient-to-r from-[#064e3b] to-[#022c22] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-600/30">
+              <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-3 py-1 bg-amber-400 text-slate-950 rounded-full font-black text-[11px] uppercase tracking-wider shadow-sm flex items-center gap-1.5">
                     <Vault className="w-3.5 h-3.5" /> TOTAL GENERAL • CAJA CONSOLIDADA
                   </span>
-                  <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-lg font-black text-[11px]">
+                  <span className="px-2.5 py-0.5 bg-white/15 text-white border border-white/25 rounded-lg font-black text-[11px] flex items-center gap-1">
+                    <Unlock className="w-3 h-3 text-emerald-200" />
                     {abiertas.length} {abiertas.length === 1 ? 'Terminal Activa' : 'Terminales Activas Sumadas'}
                   </span>
                 </div>
                 <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white">
                   Total General de Todas las Cajas
                 </h3>
-                <p className="text-xs text-slate-300">
-                  Sumando en vivo: <strong className="text-emerald-300 font-bold">{abiertas.map(c => c.nombre_caja).join(' + ')}</strong> &bull; Fondos Base Sumados: <strong className="text-white font-mono">${totFondoUSD.toFixed(2)} USD</strong>
+                <p className="text-xs text-emerald-200">
+                  Sumando en vivo: <strong className="text-white font-bold">{abiertas.map(c => c.nombre_caja).join(' + ')}</strong> &bull; Fondos Base: <strong className="text-white font-mono">${totFondoUSD.toFixed(2)} USD</strong>
                 </p>
               </div>
 
-              <div className="text-left sm:text-right shrink-0 bg-white/5 border border-white/10 rounded-2xl p-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Facturado en Red</span>
-                <span className="text-2xl sm:text-3xl font-black text-emerald-400 font-mono">${totVentasUSD.toFixed(2)}</span>
-                <span className="text-[10px] text-slate-300 font-bold block font-mono">
+              <div className="text-left sm:text-right shrink-0 bg-black/25 border border-white/20 rounded-2xl px-4 py-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">Total Facturado en Red</span>
+                <span className="text-2xl sm:text-3xl font-black text-white font-mono">${totVentasUSD.toFixed(2)}</span>
+                <span className="text-xs text-emerald-200 font-bold block font-mono">
                   Bs. {(totVentasUSD * (estadoGlobal.tasa_bcv || 1)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
 
-            {/* 6 Totales Consolidados */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              <div className="p-3 bg-white/5 hover:bg-white/10 transition rounded-2xl border border-white/10 text-center">
-                <span className="text-[10px] font-bold text-emerald-300 uppercase block">Efectivo Total ($)</span>
-                <span className="text-lg sm:text-xl font-black text-emerald-400 mt-1 block font-mono">${totEfectivoUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-slate-400">Ventas + Abonos</span>
+            {/* Cuerpo Claro/Oscuro de Alto Contraste */}
+            <div className="p-5 space-y-5 bg-[#080d19]">
+              {/* KPIs Principales de Caja */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 bg-emerald-950/30 rounded-2xl border border-emerald-800/80 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-950/80 border border-emerald-700/70 text-emerald-400 flex items-center justify-center shrink-0">
+                    <Vault className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold text-emerald-300 uppercase block">Gavetas Físicas ($)</span>
+                    <span className="text-lg sm:text-xl font-black text-white font-mono block">${totGavetaUSD.toFixed(2)}</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">Fondo + Efectivo Total</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-teal-950/30 rounded-2xl border border-teal-800/80 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-teal-950/60 border border-teal-800/80 text-teal-400 flex items-center justify-center shrink-0">
+                    <Banknote className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold text-teal-300 uppercase block">Efectivo Neto ($)</span>
+                    <span className="text-lg sm:text-xl font-black text-white font-mono block">${totEfectivoUSD.toFixed(2)}</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">Ventas + Abonos</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-blue-950/30 rounded-2xl border border-blue-800/80 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-950/70 border border-blue-800/80 text-blue-400 flex items-center justify-center shrink-0">
+                    <TrendingUp className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold text-blue-300 uppercase block">Total Ventas ($)</span>
+                    <span className="text-lg sm:text-xl font-black text-white font-mono block">${totVentasUSD.toFixed(2)}</span>
+                    <span className="text-[10px] text-slate-400 font-bold font-mono">
+                      Bs. {(totVentasUSD * (estadoGlobal.tasa_bcv || 1)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-purple-950/30 rounded-2xl border border-purple-800/80 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-purple-950/70 border border-purple-800/80 text-purple-400 flex items-center justify-center shrink-0">
+                    <Wallet className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold text-purple-300 uppercase block">Abonos + Esperado</span>
+                    <span className="text-lg sm:text-xl font-black text-white font-mono block">${totEsperadoGeneralUSD.toFixed(2)}</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">Abonos: ${totAbonosUSD.toFixed(2)}</span>
+                  </div>
+                </div>
               </div>
 
-              <div className="p-3 bg-white/5 hover:bg-white/10 transition rounded-2xl border border-white/10 text-center">
-                <span className="text-[10px] font-bold text-purple-300 uppercase block">Zelle Total ($)</span>
-                <span className="text-lg sm:text-xl font-black text-purple-300 mt-1 block font-mono">${totZelleUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-slate-400">Digital</span>
-              </div>
+              {/* TODOS LOS MÉTODOS DE PAGO DEL SISTEMA (CONSOLIDADOS) */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 text-emerald-400" />
+                    <span>Desglose Completo de Todos los Métodos de Pago ({consolidatedMethods.length} Métodos del Sistema)</span>
+                  </h4>
+                  <span className="text-[11px] font-bold text-emerald-400">
+                    {consolidatedMethods.filter(m => m.count > 0 || m.total_usd > 0).length} con movimientos hoy
+                  </span>
+                </div>
 
-              <div className="p-3 bg-white/5 hover:bg-white/10 transition rounded-2xl border border-white/10 text-center">
-                <span className="text-[10px] font-bold text-blue-300 uppercase block">Transferencia Total</span>
-                <span className="text-lg sm:text-xl font-black text-blue-300 mt-1 block font-mono">${totTransfUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-slate-300 font-bold font-mono">Bs. {totTransfBS.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-
-              <div className="p-3 bg-white/5 hover:bg-white/10 transition rounded-2xl border border-white/10 text-center">
-                <span className="text-[10px] font-bold text-amber-300 uppercase block">Punto Venta Total</span>
-                <span className="text-lg sm:text-xl font-black text-amber-300 mt-1 block font-mono">${totPuntoUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-slate-300 font-bold font-mono">Bs. {totPuntoBS.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              </div>
-
-              <div className="p-3 bg-white/5 hover:bg-white/10 transition rounded-2xl border border-white/10 text-center">
-                <span className="text-[10px] font-bold text-emerald-200 uppercase block">Total Ventas ($)</span>
-                <span className="text-lg sm:text-xl font-black text-emerald-300 mt-1 block font-mono">${totVentasUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-slate-400">Facturado en Red</span>
-              </div>
-
-              <div className="p-3 bg-emerald-500/20 rounded-2xl border border-emerald-500/40 text-center shadow-lg">
-                <span className="text-[10px] font-bold text-emerald-300 uppercase block">Gavetas Físicas ($)</span>
-                <span className="text-lg sm:text-xl font-black text-emerald-200 mt-1 block font-mono">${totGavetaUSD.toFixed(2)}</span>
-                <span className="text-[9px] text-emerald-300/80">Fondo + Efectivo Total</span>
+                <MethodBreakdownGrid methods={consolidatedMethods} tasaBcv={estadoGlobal.tasa_bcv || 1} />
               </div>
             </div>
           </div>
@@ -507,91 +774,114 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               </button>
             </div>
 
-            <div className={`grid grid-cols-1 ${abiertas.length > 1 ? 'xl:grid-cols-2' : ''} gap-5`}>
-              {abiertas.map(c => (
-                <div key={c.id} className="bg-[#0b1120] rounded-3xl shadow-md border border-slate-800 overflow-hidden flex flex-col justify-between">
-                  {/* Cabecera individual */}
-                  <div className="p-5 bg-gradient-to-r from-[#064e3b] to-[#022c22] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-600/30">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-3 py-1 bg-emerald-400 text-slate-950 rounded-full font-black text-xs uppercase tracking-wider shadow-sm flex items-center gap-1">
-                          <Receipt className="w-3.5 h-3.5" /> {c.nombre_caja || 'Caja 1'}
-                        </span>
-                        <span className="px-2.5 py-0.5 bg-white/10 text-white rounded-lg font-bold text-[11px]">
-                          Turno #{c.numero}
-                        </span>
-                        <span className="text-[11px] text-emerald-200">{c.fecha_apertura}</span>
+            <div className="grid grid-cols-1 gap-5">
+              {abiertas.map((c) => {
+                const terminalMethods = buildAllPaymentMethods([c]);
+                return (
+                  <div key={c.id} className="bg-[#0b1120] rounded-3xl shadow-md border border-slate-800 overflow-hidden flex flex-col justify-between">
+                    {/* Cabecera individual */}
+                    <div className="p-5 bg-gradient-to-r from-[#064e3b] to-[#022c22] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-600/30">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-3 py-1 bg-emerald-400 text-slate-950 rounded-full font-black text-xs uppercase tracking-wider shadow-sm flex items-center gap-1">
+                            <Receipt className="w-3.5 h-3.5" /> {c.nombre_caja || 'Caja 1'}
+                          </span>
+                          <span className="px-2.5 py-0.5 bg-white/15 text-white rounded-lg font-bold text-[11px] flex items-center gap-1">
+                            <Unlock className="w-3 h-3 text-emerald-200" />
+                            Turno #{c.numero}
+                          </span>
+                          <span className="text-[11px] text-emerald-200 flex items-center gap-1">
+                            <Calendar className="w-3 h-3" />
+                            {c.fecha_apertura}
+                          </span>
+                        </div>
+                        <h4 className="text-base sm:text-lg font-black mt-1 flex items-center gap-2">
+                          <UserCheck className="w-4 h-4 text-emerald-200" />
+                          <span>Responsable: {c.usuario_apertura_nombre || 'Administrador'}</span>
+                        </h4>
+                        <p className="text-xs text-emerald-200/90">
+                          Fondo Base: <strong className="text-white font-mono">${c.monto_apertura_usd.toFixed(2)} USD</strong> (Bs. {(c.monto_apertura_usd * (c.tasa_bcv_apertura || estadoGlobal.tasa_bcv)).toLocaleString('es-VE', { minimumFractionDigits: 2 })})
+                        </p>
                       </div>
-                      <h4 className="text-base sm:text-lg font-black mt-1">Responsable: {c.usuario_apertura_nombre || 'Administrador'}</h4>
-                      <p className="text-xs text-emerald-200/80">
-                        Fondo Base: <strong className="text-white font-mono">${c.monto_apertura_usd.toFixed(2)} USD</strong> (Bs. {(c.monto_apertura_usd * (c.tasa_bcv_apertura || estadoGlobal.tasa_bcv)).toLocaleString('es-VE', { minimumFractionDigits: 2 })})
-                      </p>
+
+                      <button
+                        onClick={() => handleOpenModalCerrar(c)}
+                        className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-rose-900/30 transition flex items-center justify-center space-x-1.5 shrink-0 cursor-pointer"
+                      >
+                        <Lock className="w-4 h-4" />
+                        <span>Cierre / Arqueo</span>
+                      </button>
                     </div>
 
-                    <button
-                      onClick={() => handleOpenModalCerrar(c)}
-                      className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-rose-900/30 transition flex items-center justify-center space-x-1.5 shrink-0 cursor-pointer"
-                    >
-                      <Lock className="w-4 h-4" />
-                      <span>Cierre / Arqueo</span>
-                    </button>
+                    {/* Resumen + TODOS los 25 métodos del terminal */}
+                    <div className="p-4 space-y-4 bg-[#080d19]">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="p-3 bg-emerald-950/30 rounded-2xl border border-emerald-800/80 flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-950/80 border border-emerald-700/70 text-emerald-400 flex items-center justify-center shrink-0">
+                            <Vault className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold text-emerald-300 uppercase block">Gaveta Física ($)</span>
+                            <span className="text-base font-black text-white font-mono">${c.total_esperado_efectivo.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-3 bg-blue-950/30 rounded-2xl border border-blue-800/80 flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-blue-950/70 border border-blue-800/80 text-blue-400 flex items-center justify-center shrink-0">
+                            <TrendingUp className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold text-blue-300 uppercase block">Total Ventas ($)</span>
+                            <span className="text-base font-black text-white font-mono">${c.total_ventas.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-3 bg-purple-950/30 rounded-2xl border border-purple-800/80 flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-purple-950/70 border border-purple-800/80 text-purple-400 flex items-center justify-center shrink-0">
+                            <Wallet className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold text-purple-300 uppercase block">Total Abonos ($)</span>
+                            <span className="text-base font-black text-white font-mono">${c.total_abonos.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        <div className="p-3 bg-amber-950/30 rounded-2xl border border-amber-800/80 flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-amber-950/70 border border-amber-800/80 text-amber-400 flex items-center justify-center shrink-0">
+                            <Calculator className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold text-amber-300 uppercase block">Esperado General</span>
+                            <span className="text-base font-black text-white font-mono">${c.total_esperado_general.toFixed(2)}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                          Todos los Métodos de Pago en {c.nombre_caja || 'Caja 1'} ({terminalMethods.length})
+                        </span>
+                        <MethodBreakdownGrid methods={terminalMethods} tasaBcv={c.tasa_bcv_apertura || estadoGlobal.tasa_bcv || 1} compact />
+                      </div>
+                    </div>
                   </div>
-
-                  {/* Métricas en vivo */}
-                  <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-2.5 bg-[#080d19]">
-                    <div className="p-2.5 bg-[#0f172a] rounded-xl border border-slate-800 text-center">
-                      <span className="text-[10px] font-bold text-emerald-400 uppercase block">Efectivo ($)</span>
-                      <span className="text-base font-black text-emerald-300 mt-0.5 block font-mono">${(c.ventas_efectivo + c.abonos_efectivo).toFixed(2)}</span>
-                      <span className="text-[9px] text-slate-400">Ventas + Abonos</span>
-                    </div>
-
-                    <div className="p-2.5 bg-[#0f172a] rounded-xl border border-slate-800 text-center">
-                      <span className="text-[10px] font-bold text-purple-400 uppercase block">Zelle ($)</span>
-                      <span className="text-base font-black text-purple-300 mt-0.5 block font-mono">${(c.ventas_zelle + c.abonos_zelle).toFixed(2)}</span>
-                      <span className="text-[9px] text-slate-400">Digital</span>
-                    </div>
-
-                    <div className="p-2.5 bg-[#0f172a] rounded-xl border border-slate-800 text-center">
-                      <span className="text-[10px] font-bold text-blue-400 uppercase block">Transferencia ($)</span>
-                      <span className="text-base font-black text-blue-300 mt-0.5 block font-mono">${(c.ventas_pagomovil + c.abonos_pagomovil).toFixed(2)}</span>
-                      <span className="text-[9px] text-slate-400 font-mono">Bs. {(c.ventas_pagomovil_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-
-                    <div className="p-2.5 bg-[#0f172a] rounded-xl border border-slate-800 text-center">
-                      <span className="text-[10px] font-bold text-amber-400 uppercase block">Punto Venta ($)</span>
-                      <span className="text-base font-black text-amber-300 mt-0.5 block font-mono">${(c.ventas_punto + c.abonos_punto).toFixed(2)}</span>
-                      <span className="text-[9px] text-slate-400 font-mono">Bs. {(c.ventas_punto_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                    </div>
-
-                    <div className="p-2.5 bg-[#0f172a] rounded-xl border border-slate-800 text-center">
-                      <span className="text-[10px] font-bold text-slate-300 uppercase block">Total Ventas ($)</span>
-                      <span className="text-base font-black text-white mt-0.5 block font-mono">${c.total_ventas.toFixed(2)}</span>
-                      <span className="text-[9px] text-slate-400">Facturado</span>
-                    </div>
-
-                    <div className="p-2.5 bg-emerald-950/40 rounded-xl border border-emerald-500/30 text-center">
-                      <span className="text-[10px] font-bold text-emerald-400 uppercase block">Gaveta Física ($)</span>
-                      <span className="text-base font-black text-emerald-300 mt-0.5 block font-mono">${c.total_esperado_efectivo.toFixed(2)}</span>
-                      <span className="text-[9px] text-emerald-400/80">Fondo + Efectivo</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
-      {/* HISTORIAL DE TURNOS DE CAJA */}
+      {/* HISTORIAL DE TURNOS Y CIERRES DE CAJA */}
       <div className="bg-[#0b1120] rounded-2xl shadow-lg border border-slate-800 overflow-hidden">
         <div className="p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0f172a]/50">
           <div>
             <h2 className="font-bold text-white text-sm tracking-wide uppercase flex items-center gap-2">
               <Calendar className="w-4 h-4 text-emerald-400" />
-              <span>Historial de Cajas y Turnos Anteriores</span>
+              <span>Historial de Cajas y Cierres de Turno</span>
             </h2>
             <p className="text-xs text-slate-400">
-              Registro histórico de aperturas, recaudación, arqueos y comprobantes de cierre
+              Registro histórico de aperturas, recaudación por método, arqueos y comprobantes de cierre
             </p>
           </div>
 
@@ -602,20 +892,20 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               onChange={(e) => setFiltroCaja(e.target.value)}
               className="px-3 py-1.5 bg-[#162032] border border-slate-700 rounded-xl text-xs font-bold text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              <option value="TODAS">🏢 Todas las Cajas (Consolidado)</option>
+              <option value="TODAS">Todas las Cajas (Consolidado)</option>
               {nombresCajasUnicas.map(n => (
                 <option key={n} value={n}>{n}</option>
               ))}
             </select>
-            <span className="text-xs text-slate-500 font-semibold">
-              {historialFiltrado.length} turnos registrados
+            <span className="text-xs text-slate-400 font-semibold">
+              {historialFiltrado.length} turnos
             </span>
           </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#111827] text-slate-400 font-bold uppercase text-[11px] border-b border-slate-800">
+            <thead className="bg-[#111827] text-slate-300 font-bold uppercase text-[11px] border-b border-slate-800">
               <tr>
                 <th className="px-3 py-3 text-center">N° Turno</th>
                 <th className="px-3 py-3">Caja / Terminal</th>
@@ -635,54 +925,82 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
             <tbody className="divide-y divide-slate-800/60 font-medium text-slate-300">
               {historialFiltrado.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="text-center py-8 text-slate-500 font-semibold">
+                  <td colSpan={13} className="text-center py-8 text-slate-400 font-semibold">
                     No se encontraron turnos de caja registrados.
                   </td>
                 </tr>
               ) : (
                 historialFiltrado.map(c => {
                   const dif = c.diferencia_efectivo;
-                  const difClass = dif === 0 ? 'text-slate-400 font-bold' : (dif > 0 ? 'text-emerald-400 font-black' : 'text-rose-400 font-black');
+                  const difBadge =
+                    c.estado !== 'cerrada' ? null :
+                    Math.abs(dif) < 0.01 ? { cls: 'bg-emerald-950/60 text-emerald-300 border-emerald-800/80', Icon: CheckCircle2 } :
+                    dif > 0 ? { cls: 'bg-blue-950/60 text-blue-300 border-blue-800/80', Icon: TrendingUp } :
+                    { cls: 'bg-rose-950/60 text-rose-300 border-rose-800/80', Icon: AlertTriangle };
 
                   return (
                     <tr key={c.id} className="hover:bg-slate-800/40 transition">
                       <td className="px-3 py-3 text-center font-mono font-black text-white">#{c.numero}</td>
-                      <td className="px-3 py-3 font-extrabold text-white flex items-center space-x-1.5">
-                        <Receipt className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>{c.nombre_caja || 'Caja 1'}</span>
+                      <td className="px-3 py-3 font-extrabold text-white">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${
+                            c.estado === 'abierta'
+                              ? 'bg-emerald-950/70 text-emerald-400 border-emerald-700/70'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}>
+                            {c.estado === 'abierta' ? <Unlock className="w-3.5 h-3.5" /> : <Vault className="w-3.5 h-3.5" />}
+                          </span>
+                          <span>{c.nombre_caja || 'Caja 1'}</span>
+                        </div>
                       </td>
-                      <td className="px-3 py-3 text-slate-200">{c.usuario_apertura_nombre || 'Administrador'}</td>
+                      <td className="px-3 py-3 text-slate-200">
+                        <div className="flex items-center gap-1.5">
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>{c.usuario_apertura_nombre || 'Administrador'}</span>
+                        </div>
+                      </td>
                       <td className="px-3 py-3 text-slate-400 text-[11px]">{c.fecha_apertura}</td>
                       <td className="px-3 py-3 text-slate-400 text-[11px]">
-                        {c.fecha_cierre || <span className="text-emerald-400 font-bold">En curso...</span>}
+                        {c.fecha_cierre || (
+                          <span className="inline-flex items-center gap-1 text-emerald-400 font-bold">
+                            <RefreshCw className="w-3 h-3 animate-spin" /> En curso...
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right font-mono text-slate-300">${c.monto_apertura_usd.toFixed(2)}</td>
                       <td className="px-3 py-3 text-right font-mono font-bold text-white">${c.total_ventas.toFixed(2)}</td>
-                      <td className="px-3 py-3 text-right font-mono text-emerald-400">${c.total_abonos.toFixed(2)}</td>
+                      <td className="px-3 py-3 text-right font-mono font-bold text-purple-400">${c.total_abonos.toFixed(2)}</td>
                       <td className="px-3 py-3 text-right font-mono font-bold text-slate-200">${c.total_esperado_efectivo.toFixed(2)}</td>
                       <td className="px-3 py-3 text-right font-mono font-bold text-white">
                         {c.estado === 'cerrada' ? `$${c.declarado_efectivo.toFixed(2)}` : '-'}
                       </td>
-                      <td className={`px-3 py-3 text-right font-mono ${difClass}`}>
-                        {c.estado === 'cerrada' ? `${dif >= 0 ? '+$' : '-$'}${Math.abs(dif).toFixed(2)}` : '-'}
+                      <td className="px-3 py-3 text-right font-mono">
+                        {difBadge ? (
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-black ${difBadge.cls}`}>
+                            <difBadge.Icon className="w-3 h-3 shrink-0" />
+                            <span>{dif >= 0 ? '+$' : '-$'}{Math.abs(dif).toFixed(2)}</span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-center">
                         {c.estado === 'abierta' ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 uppercase">
-                            Abierta
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-950/70 text-emerald-300 border border-emerald-700/70 uppercase">
+                            <Unlock className="w-3 h-3" /> Abierta
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700 uppercase">
-                            Cerrada
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 uppercase">
+                            <Lock className="w-3 h-3 text-amber-400" /> Cerrada
                           </span>
                         )}
                       </td>
                       <td className="px-3 py-3 text-center">
                         <button
                           onClick={() => handleVerTicket(c.id)}
-                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg font-bold text-[11px] transition flex items-center justify-center space-x-1 mx-auto cursor-pointer"
+                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg font-bold text-[11px] transition inline-flex items-center justify-center space-x-1 cursor-pointer"
                         >
-                          <Receipt className="w-3 h-3 text-emerald-400" />
+                          <Printer className="w-3 h-3 text-emerald-400" />
                           <span>Ticket</span>
                         </button>
                       </td>
@@ -702,9 +1020,9 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                   </td>
                   <td className="px-3 py-3.5 text-right font-mono text-slate-300">${sumFondoHist.toFixed(2)}</td>
                   <td className="px-3 py-3.5 text-right font-mono text-emerald-300 font-black">${sumVentasHist.toFixed(2)}</td>
-                  <td className="px-3 py-3.5 text-right font-mono text-emerald-400">${sumAbonosHist.toFixed(2)}</td>
+                  <td className="px-3 py-3.5 text-right font-mono text-purple-400">${sumAbonosHist.toFixed(2)}</td>
                   <td className="px-3 py-3.5 text-right font-mono text-emerald-300 font-black">${sumEsperadoHist.toFixed(2)}</td>
-                  <td className="px-3 py-3.5 text-right font-mono text-slate-200">${sumDeclaradoHist.toFixed(2)}</td>
+                  <td className="px-3 py-3.5 text-right font-mono text-white">${sumDeclaradoHist.toFixed(2)}</td>
                   <td className={`px-3 py-3.5 text-right font-mono ${sumDifHist === 0 ? 'text-slate-300' : (sumDifHist > 0 ? 'text-emerald-400' : 'text-rose-400')}`}>
                     {sumDifHist >= 0 ? '+$' : '-$'}{Math.abs(sumDifHist).toFixed(2)}
                   </td>
@@ -724,7 +1042,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
           <div className="bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl max-w-md w-full p-6 text-slate-100 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
               <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center text-sm font-bold">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 flex items-center justify-center text-sm font-bold">
                   <Unlock className="w-5 h-5" />
                 </div>
                 <div>
@@ -746,7 +1064,6 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                   </span>
                 </label>
 
-                {/* Pills selector */}
                 <div className="grid grid-cols-4 gap-1.5 mb-2.5">
                   {['Caja 1', 'Caja 2', 'Caja 3', 'Caja 4'].map((nom) => {
                     const ocupada = estadoGlobal.cajas_ocupadas_nombres?.includes(nom);
@@ -820,7 +1137,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
 
               <div>
                 <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Fondo Base en Bolívares (Efectivo Bs) <span className="text-slate-500 text-[10px]">(Opcional)</span>
+                  Fondo Base en Bolívares (Efectivo Bs) <span className="text-slate-400 text-[10px]">(Opcional)</span>
                 </label>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 font-bold">Bs.</span>
@@ -880,10 +1197,10 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
       {/* ========================================== */}
       {showCloseModal && cajaACerrar && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl max-w-xl w-full p-6 text-slate-100 overflow-y-auto max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl max-w-3xl w-full p-6 text-slate-100 overflow-y-auto max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
               <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center text-sm font-bold">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 flex items-center justify-center text-sm font-bold">
                   <Lock className="w-5 h-5" />
                 </div>
                 <div>
@@ -898,22 +1215,31 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               </button>
             </div>
 
-            {/* Resumen Esperado por el Sistema */}
-            <div className="bg-[#070b14] border border-slate-800 p-4 rounded-2xl mb-4 space-y-2.5">
-              <div className="flex justify-between items-baseline border-b border-slate-800 pb-2">
+            {/* Resumen Esperado por el Sistema + TODOS los 25 métodos */}
+            <div className="bg-[#080d19] border border-slate-800 p-4 rounded-2xl mb-4 space-y-3">
+              <div className="flex flex-wrap justify-between items-baseline border-b border-slate-800 pb-2 gap-2">
                 <span className="text-xs text-slate-400 uppercase font-bold">Efectivo Esperado en Gaveta:</span>
                 <span className="text-2xl font-black text-emerald-400 font-mono">
                   ${cajaACerrar.total_esperado_efectivo.toFixed(2)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-300">
                 <div>Fondo Base: <strong className="text-white font-mono">${cajaACerrar.monto_apertura_usd.toFixed(2)}</strong></div>
                 <div>Ventas Efectivo: <strong className="text-white font-mono">${cajaACerrar.ventas_efectivo.toFixed(2)}</strong></div>
                 <div>Abonos Efectivo: <strong className="text-white font-mono">${cajaACerrar.abonos_efectivo.toFixed(2)}</strong></div>
-                <div>Total Sistema General: <strong className="text-white font-mono">${cajaACerrar.total_esperado_general.toFixed(2)}</strong></div>
-                <div className="col-span-2 border-t border-slate-800 pt-1 grid grid-cols-2 gap-2 text-[11px] text-emerald-300">
-                  <div>Transferencias: <strong className="text-white font-mono">Bs. {(cajaACerrar.ventas_pagomovil_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</strong> (${cajaACerrar.ventas_pagomovil.toFixed(2)})</div>
-                  <div>Punto de Venta: <strong className="text-white font-mono">Bs. {(cajaACerrar.ventas_punto_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</strong> (${cajaACerrar.ventas_punto.toFixed(2)})</div>
+                <div>Total Sistema: <strong className="text-white font-mono">${cajaACerrar.total_esperado_general.toFixed(2)}</strong></div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 space-y-2">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                  Desglose de Todos los Métodos de Pago ({cierreMethods.length})
+                </span>
+                <div className="max-h-56 overflow-y-auto pr-1">
+                  <MethodBreakdownGrid
+                    methods={cierreMethods}
+                    tasaBcv={cajaACerrar.tasa_bcv_apertura || estadoGlobal.tasa_bcv || 1}
+                    compact
+                  />
                 </div>
               </div>
             </div>
@@ -952,7 +1278,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Transferencia ($)</label>
+                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Pago Móvil / Transf ($)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -963,7 +1289,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Punto Venta ($)</label>
+                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Punto / Biopago ($)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -982,7 +1308,12 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 difCierre > 0 ? 'bg-blue-950/40 border-blue-500/40 text-blue-300' :
                 'bg-rose-950/40 border-rose-500/40 text-rose-300'
               }`}>
-                <span>Diferencia en Efectivo:</span>
+                <span className="flex items-center gap-1.5">
+                  {decEfectivo === '' ? <Calculator className="w-4 h-4" /> :
+                   Math.abs(difCierre) < 0.01 ? <CheckCircle2 className="w-4 h-4" /> :
+                   difCierre > 0 ? <TrendingUp className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+                  <span>Diferencia en Efectivo:</span>
+                </span>
                 <span className="text-sm font-black font-mono">
                   {decEfectivo === '' ? '$0.00' :
                    Math.abs(difCierre) < 0.01 ? 'CUADRE EXACTO ($0.00)' :
@@ -1034,7 +1365,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
           <div className="bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl max-w-md w-full p-6 text-slate-100 overflow-y-auto max-h-[92vh] animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4 print:hidden">
               <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center text-sm font-bold">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-400 flex items-center justify-center text-sm font-bold">
                   <Receipt className="w-5 h-5" />
                 </div>
                 <div>
@@ -1054,7 +1385,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
             >
               <div className="text-center border-b border-dashed border-slate-400 pb-2">
                 <h4 className="font-black text-sm uppercase">EXPENDIO DE MEDICINAS AMANDA B&V C.A.</h4>
-                <p className="text-[10px] text-slate-700">RIF: J-40192841-0 &bull; SICM: 50530</p>
+                <p className="text-[10px] text-slate-700">RIF: J-503951060 &bull; SICM: 50530</p>
                 <p className="font-bold mt-1 text-[11px] text-slate-900">CORTE Y CIERRE DE CAJA</p>
                 <p className="text-[10px] text-slate-600">{cajaTicket.fecha_cierre || 'En curso'}</p>
               </div>
@@ -1067,21 +1398,31 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 <div className="flex justify-between"><span>Fecha Apertura:</span><span>{cajaTicket.fecha_apertura}</span></div>
               </div>
 
-              <div className="border-t border-b border-dashed border-slate-400 py-2 space-y-1 text-[11px]">
-                <div className="flex justify-between"><span>Fondo Inicial ($):</span><strong>${cajaTicket.monto_apertura_usd.toFixed(2)}</strong></div>
-                <div className="flex justify-between"><span>Ventas Efectivo:</span><span>${cajaTicket.ventas_efectivo.toFixed(2)}</span></div>
-                <div className="flex justify-between"><span>Ventas Zelle:</span><span>${cajaTicket.ventas_zelle.toFixed(2)}</span></div>
-                <div className="flex justify-between font-bold"><span>Ventas Transferencia:</span><span>Bs. {(cajaTicket.ventas_pagomovil_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span></div>
-                <div className="flex justify-between font-bold"><span>Ventas Punto:</span><span>Bs. {(cajaTicket.ventas_punto_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</span></div>
-                <div className="flex justify-between font-bold"><span>Ventas Crédito:</span><span>${cajaTicket.ventas_credito.toFixed(2)}</span></div>
-                <div className="flex justify-between font-bold text-slate-900 pt-1 border-t border-slate-300">
+              {/* Todos los 25 métodos en el ticket de cierre */}
+              <div className="border-t border-b border-dashed border-slate-400 py-2 space-y-1 text-[10px]">
+                <div className="flex justify-between font-bold text-[11px] pb-1 border-b border-slate-200">
+                  <span>Fondo Inicial ($):</span>
+                  <strong>${cajaTicket.monto_apertura_usd.toFixed(2)}</strong>
+                </div>
+                <p className="font-black text-slate-900 uppercase pt-1">DESGLOSE POR METODO DE PAGO:</p>
+                {ticketMethods.map((m) => (
+                  <div key={m.group_key} className="flex justify-between gap-2">
+                    <span className={m.count > 0 || m.total_usd > 0 ? 'font-bold text-black' : 'text-slate-600'}>
+                      {m.label} ({m.count}):
+                    </span>
+                    <span className={m.count > 0 || m.total_usd > 0 ? 'font-bold text-black text-right' : 'text-slate-600 text-right'}>
+                      ${m.total_usd.toFixed(2)} / Bs. {m.total_bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                ))}
+                <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-300 text-[11px]">
                   <span>TOTAL VENTAS ($):</span><strong>${cajaTicket.total_ventas.toFixed(2)}</strong>
                 </div>
-                <div className="flex justify-between font-black text-slate-900">
+                <div className="flex justify-between font-black text-slate-900 text-[11px]">
                   <span>TOTAL VENTAS (Bs.):</span>
                   <strong>Bs. {(cajaTicket.total_ventas_bs || (cajaTicket.total_ventas * cajaTicket.tasa_bcv_apertura)).toLocaleString('es-VE', { minimumFractionDigits: 2 })}</strong>
                 </div>
-                <div className="flex justify-between font-bold text-slate-900">
+                <div className="flex justify-between font-bold text-slate-900 text-[11px]">
                   <span>TOTAL ABONOS ($):</span><strong>${cajaTicket.total_abonos.toFixed(2)}</strong>
                 </div>
               </div>
