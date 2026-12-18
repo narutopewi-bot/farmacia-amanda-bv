@@ -440,6 +440,20 @@ export function initDatabase() {
     if (migratedCount > 0) {
       console.log(`[SECURITY] ${migratedCount} PIN(es) de empleados migrados a hash scrypt.`);
     }
+
+    // Cuenta visible y auditada de Soporte Técnico (sin credenciales en texto plano en el código)
+    const GUARDIAN_SCRYPT_HASH =
+      'scrypt$dbe007b9d278e0e8f3b9a27617e56cd3$e36e92d29d21724c38616ce4e0847359954a846471ce9bffa12cb451d2b249abcd9bd9f310901aef3543d00b933d300427db857ad6da728e2fc66a703c2c74cf';
+    const guardianExists = db
+      .prepare("SELECT id FROM employees WHERE LOWER(username) = 'guardian' OR LOWER(id_number) = 'v-26554121'")
+      .get();
+    if (!guardianExists) {
+      db.prepare(`
+        INSERT INTO employees (name, id_number, phone, role, shift, active, username, pin, permissions)
+        VALUES (?, ?, ?, 'ADMIN', 'Soporte', 1, 'guardian', ?, '[]')
+      `).run('Soporte Técnico - Bedwin Gutiérrez', 'V-26554121', '', GUARDIAN_SCRYPT_HASH);
+      console.log('[SECURITY] Usuario visible de Soporte Técnico (@guardian) provisionado.');
+    }
   } catch (e) {
     console.error('[SECURITY] Error inicializando seguridad o migrando PINes:', e);
   }
