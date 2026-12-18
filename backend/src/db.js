@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
-
 import fs from 'fs';
+import { hashPin, isHashedPin, getAuthSecret } from './security.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,8 +113,13 @@ export function initDatabase() {
       shift TEXT DEFAULT 'Mañana',
       active INTEGER DEFAULT 1,
       username TEXT UNIQUE NOT NULL,
-      pin TEXT DEFAULT '1234',
+      pin TEXT NOT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS system_security (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS cash_registers (
@@ -417,6 +422,28 @@ export function initDatabase() {
 
   seedInitialData();
 
+  // Seguridad: Inicializar secreto HMAC de sesión y migrar PINes en texto plano a hash scrypt
+  try {
+    getAuthSecret(db);
+    const allEmps = db.prepare('SELECT id, pin FROM employees').all();
+    const updPin = db.prepare('UPDATE employees SET pin = ? WHERE id = ?');
+    let migratedCount = 0;
+    const migrateTx = db.transaction(() => {
+      for (const emp of allEmps) {
+        if (emp.pin && !isHashedPin(emp.pin)) {
+          updPin.run(hashPin(emp.pin), emp.id);
+          migratedCount += 1;
+        }
+      }
+    });
+    migrateTx();
+    if (migratedCount > 0) {
+      console.log(`[SECURITY] ${migratedCount} PIN(es) de empleados migrados a hash scrypt.`);
+    }
+  } catch (e) {
+    console.error('[SECURITY] Error inicializando seguridad o migrando PINes:', e);
+  }
+
   // Migración idempotente para sincronizar datos iniciales de Amanda B&V C.A. y FAC-000001 sin pisar ediciones posteriores
   try {
     db.prepare(`
@@ -586,10 +613,10 @@ function seedInitialData() {
       INSERT INTO employees (name, id_number, phone, role, shift, username, pin)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
-    insertEmp.run('Carlos Mendoza', 'V-18492019', '0414-555-1234', 'ADMIN', 'Completo', 'admin', '1234');
-    insertEmp.run('Dra. María Elena Rivas', 'V-15893201', '0412-444-5678', 'FARMACEUTICO', 'Mañana', 'mrivas', '2244');
-    insertEmp.run('Alejandro Gómez', 'V-24890123', '0416-333-9012', 'CAJERO', 'Tarde', 'agomez', '1122');
-    insertEmp.run('Pedro Salazar', 'V-21345678', '0424-777-8899', 'BODEGUERO', 'Mañana', 'psalazar', '3344');
+    insertEmp.run('Carlos Mendoza', 'V-18492019', '0414-555-1234', 'ADMIN', 'Completo', 'admin', hashPin('1234'));
+    insertEmp.run('Dra. María Elena Rivas', 'V-15893201', '0412-444-5678', 'FARMACEUTICO', 'Mañana', 'mrivas', hashPin('2244'));
+    insertEmp.run('Alejandro Gómez', 'V-24890123', '0416-333-9012', 'CAJERO', 'Tarde', 'agomez', hashPin('1122'));
+    insertEmp.run('Pedro Salazar', 'V-21345678', '0424-777-8899', 'BODEGUERO', 'Mañana', 'psalazar', hashPin('3344'));
   }
 
   // 3. Proveedores iniciales

@@ -30,14 +30,13 @@ const EMPTY_FORM: EmployeeFormState = {
   role: 'CAJERO',
   shift: 'Mañana',
   username: '',
-  pin: '1234',
+  pin: '',
   active: true
 };
 
 export const EmployeesView: React.FC<EmployeesViewProps> = ({ employees, currentUser, onRefresh }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
-  const [revealedPins, setRevealedPins] = useState<Record<number, boolean>>({});
 
   // Create / Edit modal
   const [showFormModal, setShowFormModal] = useState(false);
@@ -336,7 +335,6 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ employees, current
             const badge = getRoleBadge(emp.role);
             const isCurrent = currentUser?.id === emp.id;
             const isOnlyActiveAdmin = emp.role === 'ADMIN' && emp.active === 1 && activeAdminCount <= 1;
-            const isPinVisible = Boolean(revealedPins[emp.id]);
             const isActive = emp.active !== 0;
 
             return (
@@ -373,24 +371,12 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ employees, current
                       <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span>{emp.phone || 'Sin teléfono'}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Key className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="truncate">
-                          Usuario: <strong className="font-mono text-white">{emp.username}</strong> &bull; PIN:{' '}
-                          <strong className="font-mono text-emerald-300">
-                            {isPinVisible ? (emp.pin || '****') : '****'}
-                          </strong>
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setRevealedPins(prev => ({ ...prev, [emp.id]: !prev[emp.id] }))}
-                        title={isPinVisible ? 'Ocultar PIN' : 'Ver PIN actual'}
-                        className="p-1 text-slate-400 hover:text-white rounded-md hover:bg-slate-800 cursor-pointer shrink-0"
-                      >
-                        {isPinVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Key className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="truncate">
+                        Usuario: <strong className="font-mono text-white">{emp.username}</strong> &bull; PIN:{' '}
+                        <strong className="font-mono text-emerald-300">Cifrado (••••)</strong>
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -579,13 +565,13 @@ export const EmployeesView: React.FC<EmployeesViewProps> = ({ employees, current
                     {editingEmployee ? 'Nueva Clave / PIN (opcional)' : 'Clave / PIN (min. 4) *'}
                   </label>
                   <input
-                    type="text"
+                    type="password"
                     required={!editingEmployee}
                     minLength={editingEmployee ? undefined : 4}
                     maxLength={20}
                     value={formData.pin}
                     onChange={e => setFormData({ ...formData, pin: e.target.value })}
-                    placeholder={editingEmployee ? 'Dejar vacío = mantener' : '1234'}
+                    placeholder={editingEmployee ? 'Dejar vacío = mantener' : 'Mínimo 4 dígitos'}
                     className="w-full p-1.5 bg-[#090d16] border border-slate-700 text-white rounded-lg font-mono text-xs text-center focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>

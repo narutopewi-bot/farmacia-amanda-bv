@@ -1055,7 +1055,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         maxLength={10}
                         value={newPin}
                         onChange={e => setNewPin(e.target.value)}
-                        placeholder="Ej: 1234, 4321..."
+                        placeholder="Mínimo 4 caracteres..."
                         className="w-full pl-9 pr-3 py-2.5 bg-[#0f172a] border border-slate-700 text-white placeholder-slate-500 rounded-xl font-mono text-sm font-bold focus:outline-emerald-500"
                       />
                     </div>
@@ -1072,7 +1072,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         required
                         maxLength={10}
                         value={confirmPin}
-                        onChange={e => setNewPin(e.target.value)}
+                        onChange={e => setConfirmPin(e.target.value)}
                         placeholder="Repite el nuevo PIN..."
                         className="w-full pl-9 pr-3 py-2.5 bg-[#0f172a] border border-slate-700 text-white placeholder-slate-500 rounded-xl font-mono text-sm font-bold focus:outline-emerald-500"
                       />

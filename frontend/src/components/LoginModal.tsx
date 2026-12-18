@@ -13,6 +13,7 @@ import {
   Moon
 } from 'lucide-react';
 import { Employee } from '../types';
+import { setAuthSession } from '../utils/authSession';
 
 interface LoginModalProps {
   onLoginSuccess: (user: Employee) => void;
@@ -55,18 +56,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         throw new Error(data.error || 'Credenciales inválidas');
       }
 
+      if (data.token && data.user) {
+        setAuthSession(data.token, data.user);
+      }
       onLoginSuccess(data.user);
     } catch (err: any) {
       setErrorMsg(err.message || 'Error al iniciar sesión');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const setCredentials = (u: string, p: string) => {
-    setUsername(u);
-    setPin(p);
-    setErrorMsg('');
   };
 
   return (
@@ -135,9 +133,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin o cajero"
+                placeholder="Ingresa tu usuario"
                 required
                 autoFocus
+                autoComplete="username"
                 className="w-full pl-11 pr-4 py-3 bg-[#0f172a] border border-slate-700 rounded-xl text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
               />
             </div>
@@ -180,33 +179,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </button>
         </form>
 
-        {/* Initial Credentials Hint */}
-        <div className="mt-7 text-center">
-          <p className="text-[11px] text-slate-400 font-medium mb-2">
-            Credenciales iniciales:
-          </p>
-          <div className="flex items-center justify-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setCredentials('admin', '1234')}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-xs font-mono font-bold transition cursor-pointer"
-              title="Click para autocompletar Administrador"
-            >
-              admin / 1234
-            </button>
-            <button
-              type="button"
-              onClick={() => setCredentials('cajero', '1122')}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-lg text-xs font-mono font-bold transition cursor-pointer"
-              title="Click para autocompletar Cajero"
-            >
-              cajero / 1122
-            </button>
-          </div>
-        </div>
-
-        {/* Subtle Link to Online Store */}
-        <div className="mt-5 pt-3 border-t border-slate-800 text-center">
+        {/* Link to Online Store */}
+        <div className="mt-6 pt-4 border-t border-slate-800 text-center">
           <button
             type="button"
             onClick={onGoToStore}

@@ -10,6 +10,18 @@ import { db, initDatabase, clearTestData } from './db.js';
 import { executeFiscalInvoice, executeReportX, executeReportZ, executeOpenDrawer, testFiscalPrinter, getAvailableComPorts, getFiscalBridgeStatus } from './fiscalService.js';
 import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod, getCanonicalPaymentGroup } from './fiscalPayments.js';
 import { VE_TIMEZONE, getVeDateStr, getVeMonthBounds, toUtcIso, veDateSql, veDaySql } from './veTime.js';
+import {
+  hashPin,
+  verifyPin,
+  sanitizeEmployee,
+  signAuthToken,
+  verifyAuthToken,
+  extractClientIp,
+  checkLoginRateLimit,
+  recordLoginFailure,
+  clearLoginRateLimit,
+  userHasModuleAccess
+} from './security.js';
 
 import compression from 'compression';
 
@@ -28,12 +40,125 @@ const io = new Server(server, {
   }
 });
 
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  next();
+});
+
 app.use(cors());
 app.use(compression());
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
-// Endpoint consolidado de arranque (Carga ultrarrápida en una sola petición)
+// =========================================================================
+// MIDDLEWARE GLOBAL DE AUTENTICACIÓN Y CONTROL DE ACCESO API
+// =========================================================================
+function extractBearerToken(req) {
+  const auth = req.headers.authorization || '';
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function getAuthenticatedEmployee(req) {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const decoded = verifyAuthToken(db, token);
+  if (!decoded || !decoded.uid) return null;
+  const emp = db.prepare(`
+    SELECT id, name, id_number, phone, role, shift, active, username, permissions
+    FROM employees
+    WHERE id = ?
+  `).get(decoded.uid);
+  if (!emp || emp.active !== 1) return null;
+  return sanitizeEmployee(emp);
+}
+
+function isPublicApiRoute(req) {
+  const p = req.path;
+  if (req.method === 'POST' && p === '/auth/login') return true;
+  if (req.method === 'GET' && p === '/auth/me') return true;
+  if (req.method === 'GET' && p === '/store/catalog') return true;
+  if (req.method === 'GET' && /^\/products\/\d+\/image$/.test(p)) return true;
+  if (req.method === 'POST' && p === '/orders') return true;
+  return false;
+}
+
+app.use('/api', (req, res, next) => {
+  if (isPublicApiRoute(req)) return next();
+  const user = getAuthenticatedEmployee(req);
+  if (!user) {
+    return res.status(401).json({
+      error: 'Sesión expirada o no autorizada. Inicia sesión para continuar.',
+      code: 'AUTH_REQUIRED'
+    });
+  }
+  req.authUser = user;
+  next();
+});
+
+function requireAdmin(req, res, next) {
+  if (!req.authUser || req.authUser.role !== 'ADMIN') {
+    return res.status(403).json({ error: 'Acceso denegado: acción exclusiva para Administradores.' });
+  }
+  next();
+}
+
+function requireAnyPermission(...modules) {
+  return (req, res, next) => {
+    if (!req.authUser) {
+      return res.status(401).json({ error: 'Sesión requerida.' });
+    }
+    const allowed = modules.some((m) => userHasModuleAccess(req.authUser, m));
+    if (!allowed) {
+      return res.status(403).json({ error: 'No tienes permiso para acceder a este módulo.' });
+    }
+    next();
+  };
+}
+
+// Catálogo público sanitizado exclusivamente para la Tienda Online (cero datos internos ni PINes)
+app.get('/api/store/catalog', (req, res) => {
+  try {
+    const products = db.prepare(`
+      SELECT p.id, p.code, p.name, p.generic_name, p.category, p.presentation,
+             p.laboratory, p.prescription_required, p.selling_price, p.image_url,
+             p.description, p.has_iva, p.iva_percent,
+             COALESCE(SUM(b.stock), 0) as total_stock
+      FROM products p
+      LEFT JOIN batches b ON p.id = b.product_id
+      GROUP BY p.id
+      ORDER BY p.name ASC
+    `).all();
+
+    for (const p of products) {
+      if (p.image_url && p.image_url.startsWith('data:')) {
+        p.image_url = `/api/products/${p.id}/image`;
+      }
+    }
+
+    const rawSettings = db.prepare(`
+      SELECT id, pharmacy_name, sanitary_license, phone, address, welcome_message,
+             exchange_rate, delivery_cost, min_free_delivery,
+             bank_name, bank_account_number, bank_phone, bank_id_number, bank_holder,
+             zelle_email, zelle_holder
+      FROM settings WHERE id = 1
+    `).get() || {};
+
+    const categories = db.prepare('SELECT id, name, description FROM categories ORDER BY name ASC').all();
+
+    res.json({ products, settings: rawSettings, categories });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Endpoint consolidado de arranque (Solo personal autenticado; NUNCA devuelve PINes)
 app.get('/api/bootstrap', (req, res) => {
   try {
     const products = db.prepare(`
@@ -62,13 +187,13 @@ app.get('/api/bootstrap', (req, res) => {
 
     const customers = db.prepare('SELECT * FROM customers ORDER BY name ASC').all();
     const suppliers = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
-    
-    const employees = db.prepare('SELECT * FROM employees ORDER BY name ASC').all();
-    const parsedEmployees = employees.map(emp => {
-      let perms = [];
-      try { perms = emp.permissions ? JSON.parse(emp.permissions) : []; } catch(e){}
-      return { ...emp, permissions: perms };
-    });
+
+    const isAdminUser = req.authUser?.role === 'ADMIN';
+    const rawEmployees = isAdminUser
+      ? db.prepare('SELECT id, name, id_number, phone, role, shift, active, username, permissions, created_at FROM employees ORDER BY name ASC').all()
+      : db.prepare('SELECT id, name, role, shift, active, username FROM employees WHERE active = 1 ORDER BY name ASC').all();
+
+    const parsedEmployees = rawEmployees.map(emp => sanitizeEmployee(emp));
 
     const orders = db.prepare('SELECT * FROM online_orders ORDER BY id DESC LIMIT 50').all();
     for (const ord of orders) {
@@ -102,11 +227,11 @@ app.get('/api/bootstrap', (req, res) => {
   }
 });
 
-// Endpoint administrativo para resetear la base de datos a cero
-app.post('/api/admin/reset-data', (req, res) => {
+// Endpoint administrativo para resetear la base de datos a cero (SOLO ADMIN)
+app.post('/api/admin/reset-data', requireAdmin, (req, res) => {
   try {
     clearTestData();
-    io.emit('data_reset', { message: 'Database reset to clean slate' });
+    io.to('staff').emit('data_reset', { message: 'Database reset to clean slate' });
     res.json({ success: true, message: 'Base de datos en cero: artículos, ventas y abonos eliminados.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -123,7 +248,7 @@ app.get('/api/settings', (req, res) => {
   }
 });
 
-app.put('/api/settings', (req, res) => {
+app.put('/api/settings', requireAnyPermission('settings'), (req, res) => {
   try {
     const {
       pharmacy_name, rif, sanitary_license, phone, address,
@@ -196,7 +321,7 @@ app.post('/api/fiscal/test', async (req, res) => {
 app.post('/api/fiscal/report-x', async (req, res) => {
   try {
     const result = await executeReportX();
-    io.emit('fiscal_event', { type: 'REPORT_X', result });
+    io.to('staff').emit('fiscal_event', { type: 'REPORT_X', result });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -206,7 +331,7 @@ app.post('/api/fiscal/report-x', async (req, res) => {
 app.post('/api/fiscal/report-z', async (req, res) => {
   try {
     const result = await executeReportZ();
-    io.emit('fiscal_event', { type: 'REPORT_Z', result });
+    io.to('staff').emit('fiscal_event', { type: 'REPORT_Z', result });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -382,7 +507,7 @@ app.post('/api/sales/:id/void', (req, res) => {
     sale.customer_name = customer?.name || 'CONSUMIDOR FINAL';
     sale.customer_id_number = customer?.id_number || 'V-00000000';
 
-    io.emit('sale_voided', { saleId, invoiceNumber: sale.invoice_number });
+    io.to('staff').emit('sale_voided', { saleId, invoiceNumber: sale.invoice_number });
 
     res.json({
       success: true,
@@ -523,12 +648,28 @@ setInterval(() => {
   syncBcvExchangeRate(false);
 }, 30 * 60 * 1000);
 
-// Socket.io connection
+// Socket.io connection con verificación de sesión para sala privada 'staff'
+io.use((socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    if (token) {
+      const decoded = verifyAuthToken(db, token);
+      if (decoded && decoded.uid) {
+        const emp = db.prepare('SELECT id, name, role, username, active, permissions FROM employees WHERE id = ?').get(decoded.uid);
+        if (emp && emp.active === 1) {
+          socket.data.user = sanitizeEmployee(emp);
+        }
+      }
+    }
+  } catch {}
+  next();
+});
+
 io.on('connection', (socket) => {
-  console.log('Client connected to real-time events:', socket.id);
-  socket.on('disconnect', () => {
-    console.log('Client disconnected:', socket.id);
-  });
+  if (socket.data.user) {
+    socket.join('staff');
+  }
+  socket.on('disconnect', () => {});
 });
 
 // Helper to notify all clients about stock update
@@ -1324,7 +1465,7 @@ app.post('/api/sales', async (req, res) => {
       broadcastStockUpdate(item.product_id);
     }
 
-    io.emit('sale_completed', { 
+    io.to('staff').emit('sale_completed', { 
       invoiceNumber: saleResult.invoiceNumber, 
       total: saleResult.total,
       fiscalInvoiceNumber: saleResult.fiscal_invoice_number
@@ -1447,7 +1588,7 @@ app.post('/api/customers', (req, res) => {
     `).run(id_number ? id_number.trim() : '', name.trim(), phone ? phone.trim() : '', email ? email.trim() : '', address ? address.trim() : '', Number(credit_limit) || 0, Number(credit_days) || 30, notes || '');
     
     const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(result.lastInsertRowid);
-    io.emit('customer_created', customer);
+    io.to('staff').emit('customer_created', customer);
     res.status(201).json({ id: result.lastInsertRowid, success: true, customer });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1825,21 +1966,30 @@ app.post('/api/inventory/adjust', (req, res) => {
 // ==========================================
 app.post('/api/auth/login', (req, res) => {
   try {
-    const { username, pin } = req.body;
+    const { username, pin } = req.body || {};
     if (!username || !pin) {
-      return res.status(400).json({ error: 'Debe ingresar el usuario y el PIN/contraseña' });
+      return res.status(400).json({ error: 'Debe ingresar el usuario y la contraseña' });
     }
 
-    const searchUser = username.trim().toLowerCase();
+    const searchUser = String(username).trim().toLowerCase();
     const searchPin = String(pin).trim();
+    const clientIp = extractClientIp(req);
+
+    const limitStatus = checkLoginRateLimit(clientIp, searchUser);
+    if (limitStatus.blocked) {
+      return res.status(429).json({
+        error: `Demasiados intentos fallidos. Por seguridad espera ${limitStatus.waitSec} segundos antes de volver a intentar.`
+      });
+    }
 
     const employee = db.prepare(`
-      SELECT id, name, id_number, phone, role, shift, username, active, permissions
+      SELECT id, name, id_number, phone, role, shift, username, active, permissions, pin
       FROM employees
-      WHERE (LOWER(username) = ? OR (? = 'cajero' AND role = 'CAJERO')) AND pin = ?
-    `).get(searchUser, searchUser, searchPin);
+      WHERE LOWER(username) = ?
+    `).get(searchUser);
 
-    if (!employee) {
+    if (!employee || !verifyPin(searchPin, employee.pin)) {
+      recordLoginFailure(clientIp, searchUser);
       return res.status(401).json({ error: 'Credenciales inválidas. Verifique usuario o contraseña.' });
     }
 
@@ -1847,23 +1997,29 @@ app.post('/api/auth/login', (req, res) => {
       return res.status(403).json({ error: 'Este usuario se encuentra inactivo. Contacte al Administrador.' });
     }
 
-    let perms = [];
-    try {
-      perms = employee.permissions ? JSON.parse(employee.permissions) : [];
-    } catch (e) {
-      perms = [];
-    }
+    clearLoginRateLimit(clientIp, searchUser);
+    const token = signAuthToken(db, employee);
 
     res.json({
       success: true,
-      user: { ...employee, permissions: perms }
+      token,
+      user: sanitizeEmployee(employee)
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Quick login staff list (for touchscreen PIN login)
+// Verificación estricta de sesión activa desde el servidor
+app.get('/api/auth/me', (req, res) => {
+  const user = getAuthenticatedEmployee(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Sesión inválida o expirada.' });
+  }
+  res.json({ success: true, user });
+});
+
+// Lista de personal (requiere estar autenticado, sin exponer PIN)
 app.get('/api/auth/staff', (req, res) => {
   try {
     const staff = db.prepare(`
@@ -1877,31 +2033,23 @@ app.get('/api/auth/staff', (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-app.get('/api/employees', (req, res) => {
+
+app.get('/api/employees', requireAnyPermission('employees'), (req, res) => {
   try {
     const employees = db.prepare(`
-      SELECT e.*,
+      SELECT e.id, e.name, e.id_number, e.phone, e.role, e.shift, e.active, e.username, e.permissions, e.created_at,
         (SELECT COUNT(*) FROM sales s WHERE s.employee_id = e.id) as sales_count,
         (SELECT COUNT(*) FROM cash_registers cr WHERE cr.employee_id = e.id AND cr.status = 'OPEN') as open_cajas_count
       FROM employees e
       ORDER BY e.name ASC
     `).all();
-    const parsed = employees.map(emp => {
-      let perms = [];
-      try {
-        perms = emp.permissions ? JSON.parse(emp.permissions) : [];
-      } catch (e) {
-        perms = [];
-      }
-      return { ...emp, permissions: perms };
-    });
-    res.json(parsed);
+    res.json(employees.map(emp => sanitizeEmployee(emp)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/employees', (req, res) => {
+app.post('/api/employees', requireAnyPermission('employees'), (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
     const id_number = String(req.body.id_number || '').trim();
@@ -1909,7 +2057,7 @@ app.post('/api/employees', (req, res) => {
     const role = String(req.body.role || 'CAJERO').trim().toUpperCase();
     const shift = String(req.body.shift || 'Mañana').trim();
     const username = String(req.body.username || '').trim().toLowerCase();
-    const pin = String(req.body.pin || '1234').trim();
+    const pin = String(req.body.pin || '').trim();
     const active = req.body.active !== undefined ? (req.body.active ? 1 : 0) : 1;
     const { permissions } = req.body;
 
@@ -1917,7 +2065,7 @@ app.post('/api/employees', (req, res) => {
       return res.status(400).json({ error: 'Nombre, cédula y usuario son obligatorios.' });
     }
     if (pin.length < 4) {
-      return res.status(400).json({ error: 'El PIN o contraseña debe tener al menos 4 caracteres o dígitos.' });
+      return res.status(400).json({ error: 'El PIN o contraseña es obligatorio y debe tener al menos 4 caracteres o dígitos.' });
     }
 
     const dupUser = db.prepare('SELECT id FROM employees WHERE LOWER(username) = ?').get(username);
@@ -1930,17 +2078,18 @@ app.post('/api/employees', (req, res) => {
     }
 
     const permsJson = Array.isArray(permissions) ? JSON.stringify(permissions) : '[]';
+    const hashedPin = hashPin(pin);
     const result = db.prepare(`
       INSERT INTO employees (name, id_number, phone, role, shift, active, username, pin, permissions)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(name, id_number, phone, role, shift, active, username, pin, permsJson);
+    `).run(name, id_number, phone, role, shift, active, username, hashedPin, permsJson);
     res.status(201).json({ id: result.lastInsertRowid, success: true, message: 'Empleado registrado exitosamente.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.put('/api/employees/:id', (req, res) => {
+app.put('/api/employees/:id', requireAnyPermission('employees'), (req, res) => {
   try {
     const empId = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
@@ -1956,13 +2105,13 @@ app.put('/api/employees/:id', (req, res) => {
     const username = req.body.username !== undefined ? String(req.body.username).trim().toLowerCase() : existing.username;
     const nextActive = req.body.active !== undefined ? (req.body.active ? 1 : 0) : existing.active;
     const rawPin = req.body.pin !== undefined && req.body.pin !== null ? String(req.body.pin).trim() : '';
-    const nextPin = rawPin !== '' ? rawPin : existing.pin;
+    if (rawPin !== '' && rawPin.length < 4) {
+      return res.status(400).json({ error: 'El PIN o contraseña debe tener al menos 4 caracteres o dígitos.' });
+    }
+    const nextPin = rawPin !== '' ? hashPin(rawPin) : existing.pin;
 
     if (!name || !id_number || !username) {
       return res.status(400).json({ error: 'Nombre, cédula y usuario son obligatorios.' });
-    }
-    if (!nextPin || nextPin.length < 4) {
-      return res.status(400).json({ error: 'El PIN o contraseña debe tener al menos 4 caracteres o dígitos.' });
     }
 
     const dupUser = db.prepare('SELECT id FROM employees WHERE LOWER(username) = ? AND id != ?').get(username, empId);
@@ -2000,7 +2149,7 @@ app.put('/api/employees/:id', (req, res) => {
   }
 });
 
-app.patch('/api/employees/:id/status', (req, res) => {
+app.patch('/api/employees/:id/status', requireAnyPermission('employees'), (req, res) => {
   try {
     const empId = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
@@ -2008,7 +2157,7 @@ app.patch('/api/employees/:id/status', (req, res) => {
       return res.status(404).json({ error: 'Empleado no encontrado.' });
     }
 
-    const currentUserId = Number(req.body?.currentUserId || req.query?.currentUserId || 0);
+    const currentUserId = Number(req.authUser?.id || 0);
     const nextActive = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : (existing.active ? 0 : 1);
 
     if (nextActive === 0 && currentUserId && currentUserId === empId) {
@@ -2032,7 +2181,7 @@ app.patch('/api/employees/:id/status', (req, res) => {
   }
 });
 
-app.delete('/api/employees/:id', (req, res) => {
+app.delete('/api/employees/:id', requireAnyPermission('employees'), (req, res) => {
   try {
     const empId = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
@@ -2040,7 +2189,7 @@ app.delete('/api/employees/:id', (req, res) => {
       return res.status(404).json({ error: 'Empleado no encontrado.' });
     }
 
-    const currentUserId = Number(req.body?.currentUserId || req.query?.currentUserId || 0);
+    const currentUserId = Number(req.authUser?.id || 0);
     if (currentUserId && currentUserId === empId) {
       return res.status(400).json({ error: 'No puedes eliminar el usuario con el que tienes la sesión iniciada.' });
     }
@@ -2103,7 +2252,7 @@ app.delete('/api/employees/:id', (req, res) => {
   }
 });
 
-app.put('/api/employees/:id/permissions', (req, res) => {
+app.put('/api/employees/:id/permissions', requireAnyPermission('employees', 'settings'), (req, res) => {
   try {
     const { permissions, role } = req.body;
     const permsJson = Array.isArray(permissions) ? JSON.stringify(permissions) : '[]';
@@ -2118,14 +2267,14 @@ app.put('/api/employees/:id/permissions', (req, res) => {
   }
 });
 
-app.put('/api/employees/:id/pin', (req, res) => {
+app.put('/api/employees/:id/pin', requireAnyPermission('employees', 'settings'), (req, res) => {
   try {
-    const { pin } = req.body;
+    const pin = String(req.body?.pin || '').trim();
     if (!pin || pin.length < 4) {
       return res.status(400).json({ error: 'El PIN o contraseña debe contener al menos 4 caracteres o dígitos' });
     }
-    db.prepare('UPDATE employees SET pin = ? WHERE id = ?').run(String(pin).trim(), req.params.id);
-    res.json({ success: true, message: 'PIN de acceso y caja actualizado correctamente' });
+    db.prepare('UPDATE employees SET pin = ? WHERE id = ?').run(hashPin(pin), req.params.id);
+    res.json({ success: true, message: 'PIN de acceso y caja actualizado y cifrado correctamente' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2841,49 +2990,74 @@ app.get('/api/orders', (req, res) => {
   }
 });
 
-// Create order from the public store
+// Create order from the public store (precios y tasas verificados estrictamente desde BD)
 app.post('/api/orders', (req, res) => {
   const transaction = db.transaction(() => {
     const {
       customer_name, customer_phone, customer_email,
       delivery_type, delivery_address, payment_method,
-      items, notes, delivery_fee = 0,
+      items, notes,
       payment_currency = 'BS', payment_reference = '',
-      proof_image = '', exchange_rate = 85.0
-    } = req.body;
+      proof_image = ''
+    } = req.body || {};
 
-    // Verify stock availability
-    for (const item of items) {
-      const stockRow = db.prepare(`
-        SELECT COALESCE(SUM(stock), 0) as total_stock, p.name
-        FROM products p
-        LEFT JOIN batches b ON p.id = b.product_id
-        WHERE p.id = ?
-        GROUP BY p.id
-      `).get(item.product_id);
-
-      if (!stockRow || stockRow.total_stock < item.quantity) {
-        throw new Error(`Stock insuficiente para "${stockRow ? stockRow.name : 'Producto'}". Disponibles: ${stockRow ? stockRow.total_stock : 0}`);
-      }
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('El pedido debe contener al menos un producto.');
     }
+    if (!String(customer_name || '').trim() || !String(customer_phone || '').trim()) {
+      throw new Error('Nombre y teléfono del cliente son obligatorios.');
+    }
+
+    const currentSettings = db.prepare('SELECT exchange_rate FROM settings WHERE id = 1').get();
+    const rate = Number(currentSettings?.exchange_rate) || 85.0;
 
     let subtotal = 0;
+    const normalizedItems = [];
+
     for (const item of items) {
-      subtotal += Number(item.unit_price) * Number(item.quantity);
+      const qty = Math.floor(Number(item?.quantity));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error('Cantidad de producto inválida.');
+      }
+
+      const prodRow = db.prepare(`
+        SELECT p.id, p.name, p.selling_price, p.has_iva, p.iva_percent,
+               COALESCE((SELECT SUM(b.stock) FROM batches b WHERE b.product_id = p.id), 0) as total_stock
+        FROM products p
+        WHERE p.id = ?
+      `).get(item.product_id);
+
+      if (!prodRow || prodRow.total_stock < qty) {
+        throw new Error(`Stock insuficiente para "${prodRow ? prodRow.name : 'Producto'}". Disponibles: ${prodRow ? prodRow.total_stock : 0}`);
+      }
+
+      const unitPrice = Number(prodRow.selling_price) || 0;
+      const taxFactor = prodRow.has_iva === 1 ? (1 + ((Number(prodRow.iva_percent ?? 16)) / 100)) : 1;
+      const itemSubtotal = Number((unitPrice * taxFactor * qty).toFixed(4));
+      subtotal += itemSubtotal;
+
+      normalizedItems.push({
+        product_id: prodRow.id,
+        product_name: prodRow.name,
+        quantity: qty,
+        unit_price: unitPrice,
+        subtotal: itemSubtotal
+      });
     }
 
-    // Regla de Delivery:
-    // - Delivery GRATIS si la factura / subtotal es de 10 o más dólares ($10+)
-    // - Delivery de $1.00 dólar si la factura es menor a 10 dólares (de 9 hacia abajo)
+    subtotal = Number(subtotal.toFixed(2));
+
+    // Regla de Delivery verificada en servidor:
+    // - Delivery GRATIS si la factura / subtotal es de $10+
+    // - Delivery de $1.00 dólar si es menor a $10
     // - $0.00 si el cliente selecciona Retiro en Farmacia (PICKUP)
     let calculatedDeliveryFee = 0;
     if (delivery_type === 'DELIVERY') {
       calculatedDeliveryFee = subtotal >= 10.0 ? 0.00 : 1.00;
     }
 
-    const total = subtotal + calculatedDeliveryFee;
-    const rate = Number(exchange_rate) || 85.0;
-    const totalBs = total * rate;
+    const total = Number((subtotal + calculatedDeliveryFee).toFixed(2));
+    const totalBs = Number((total * rate).toFixed(2));
 
     const countOrders = db.prepare(`SELECT id FROM online_orders ORDER BY id DESC LIMIT 1`).get();
     const nextNum = (countOrders ? countOrders.id : 0) + 1;
@@ -2897,19 +3071,19 @@ app.post('/api/orders', (req, res) => {
         payment_currency, payment_reference, proof_image, exchange_rate, total_bs
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      orderNumber, customer_name, customer_phone, customer_email || '',
-      delivery_type, delivery_address || '', payment_method,
-      subtotal, calculatedDeliveryFee, total, notes || '',
-      payment_currency, payment_reference, proof_image, rate, totalBs
+      orderNumber, String(customer_name).trim(), String(customer_phone).trim(), String(customer_email || '').trim(),
+      delivery_type || 'DELIVERY', String(delivery_address || '').trim(), payment_method || 'PAGO_MOVIL',
+      subtotal, calculatedDeliveryFee, total, String(notes || '').trim(),
+      payment_currency, String(payment_reference || '').trim(), proof_image || '', rate, totalBs
     );
 
     const orderId = orderRes.lastInsertRowid;
 
-    for (const item of items) {
+    for (const ni of normalizedItems) {
       db.prepare(`
         INSERT INTO online_order_items (order_id, product_id, product_name, quantity, unit_price, subtotal)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(orderId, item.product_id, item.product_name, item.quantity, item.unit_price, item.quantity * item.unit_price);
+      `).run(orderId, ni.product_id, ni.product_name, ni.quantity, ni.unit_price, ni.subtotal);
     }
 
     return { orderId, orderNumber, total, totalBs };
@@ -2918,12 +3092,12 @@ app.post('/api/orders', (req, res) => {
   try {
     const result = transaction.immediate();
 
-    // Fetch full order for socket broadcast
+    // Fetch full order for authenticated staff socket broadcast only
     const fullOrder = db.prepare('SELECT * FROM online_orders WHERE id = ?').get(result.orderId);
     fullOrder.items = db.prepare('SELECT * FROM online_order_items WHERE order_id = ?').all(result.orderId);
 
-    // Notify admin panel with sound & badge trigger
-    io.emit('new_online_order', fullOrder);
+    // Notify authenticated staff panel ONLY
+    io.to('staff').emit('new_online_order', fullOrder);
 
     res.status(201).json({
       success: true,
@@ -2940,7 +3114,7 @@ app.put('/api/orders/:id/status', (req, res) => {
   try {
     const { status } = req.body;
     db.prepare('UPDATE online_orders SET status = ? WHERE id = ?').run(status, req.params.id);
-    io.emit('order_status_updated', { orderId: req.params.id, status });
+    io.to('staff').emit('order_status_updated', { orderId: req.params.id, status });
     res.json({ success: true, status });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -3126,15 +3300,15 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
     for (const it of result.orderItems) {
       broadcastStockUpdate(it.product_id);
     }
-    io.emit('order_status_updated', { 
+    io.to('staff').emit('order_status_updated', { 
       orderId: req.params.id, 
       status: 'DELIVERED', 
       invoiceNumber: result.invoiceNumber,
       employeeName: result.employeeName,
       cashRegisterName: result.cashRegisterName
     });
-    io.emit('sale_completed', { invoiceNumber: result.invoiceNumber, total: result.total });
-    io.emit('caja_movimiento', { cajaId: result.cashRegisterId, tipo: 'VENTA_ONLINE' });
+    io.to('staff').emit('sale_completed', { invoiceNumber: result.invoiceNumber, total: result.total });
+    io.to('staff').emit('caja_movimiento', { cajaId: result.cashRegisterId, tipo: 'VENTA_ONLINE' });
 
     res.json({ success: true, ...result });
   } catch (err) {
@@ -3145,7 +3319,7 @@ app.post('/api/orders/:id/convert-to-sale', (req, res) => {
 // ==========================================
 // 10. REPORTES Y ANALÍTICA COMPLETA
 // ==========================================
-app.get('/api/reports/dashboard', (req, res) => {
+app.get('/api/reports/dashboard', requireAnyPermission('reports', 'dashboard'), (req, res) => {
   try {
     const today = getVeDateStr();
 
@@ -3199,7 +3373,7 @@ app.get('/api/reports/dashboard', (req, res) => {
 // ==========================================
 // 10.0 PANEL DE CONTROL EJECUTIVO (INICIO)
 // ==========================================
-app.get('/api/dashboard/overview', (req, res) => {
+app.get('/api/dashboard/overview', requireAnyPermission('dashboard'), (req, res) => {
   try {
     const { daysInMonth, firstDayOfMonth, in90Days } = getVeMonthBounds();
 
@@ -3388,7 +3562,7 @@ app.get('/api/dashboard/overview', (req, res) => {
   }
 });
 
-app.get('/api/reports/sales-detailed', (req, res) => {
+app.get('/api/reports/sales-detailed', requireAnyPermission('reports'), (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     let query = `
@@ -3430,7 +3604,7 @@ app.get('/api/reports/sales-detailed', (req, res) => {
   }
 });
 
-app.get('/api/reports/inventory-valuation', (req, res) => {
+app.get('/api/reports/inventory-valuation', requireAnyPermission('reports', 'inventory'), (req, res) => {
   try {
     const valuation = db.prepare(`
       SELECT 
@@ -3456,7 +3630,7 @@ app.get('/api/reports/inventory-valuation', (req, res) => {
 // ==========================================
 // 10.1 REPORTE COMPLETO DE INVENTARIO Y EXISTENCIAS
 // ==========================================
-app.get('/api/reports/inventory', (req, res) => {
+app.get('/api/reports/inventory', requireAnyPermission('reports', 'inventory'), (req, res) => {
   try {
     // 1. Tasa oficial BCV
     const settings = db.prepare('SELECT exchange_rate FROM settings LIMIT 1').get() || { exchange_rate: 85.0 };
@@ -3595,7 +3769,7 @@ app.get('/api/reports/inventory', (req, res) => {
 // ==========================================
 // 10.1 REPORTE FINANCIERO Y FISCAL (SENIAT)
 // ==========================================
-app.get('/api/reports/financial', (req, res) => {
+app.get('/api/reports/financial', requireAnyPermission('reports'), (req, res) => {
   try {
     const { startDate, endDate } = req.query;
     let dateFilter = '';
@@ -3791,7 +3965,7 @@ app.get('/api/reports/financial', (req, res) => {
 });
 
 // Dedicated Sales & Dispatch Report for Web Store & Delivery
-app.get('/api/reports/online-sales', (req, res) => {
+app.get('/api/reports/online-sales', requireAnyPermission('reports', 'online_reports'), (req, res) => {
   try {
     const { startDate, endDate, status, deliveryType } = req.query;
 
@@ -3892,12 +4066,12 @@ app.get('/api/reports/online-sales', (req, res) => {
 // 12. ENDPOINTS DE SINCRONIZACIÓN CAJA LOCAL - NUBE (OFFLINE-FIRST)
 // =========================================================================
 
-// 1. Exportar snapshot completo de la nube para clonar o actualizar la Caja Local
-app.get('/api/sync/export-full', (req, res) => {
+// 1. Exportar snapshot completo de la nube (SOLO ADMIN, sin exponer PINes)
+app.get('/api/sync/export-full', requireAdmin, (req, res) => {
   try {
     const settings = db.prepare('SELECT * FROM settings WHERE id = 1').get() || {};
     const categories = db.prepare('SELECT * FROM categories').all();
-    const employees = db.prepare('SELECT id, name, id_number, phone, role, shift, active, username, pin, permissions FROM employees').all();
+    const employees = db.prepare('SELECT id, name, id_number, phone, role, shift, active, username, permissions FROM employees').all();
     const customers = db.prepare('SELECT * FROM customers').all();
     const suppliers = db.prepare('SELECT * FROM suppliers').all();
     const warehouses = db.prepare('SELECT * FROM warehouses').all();
@@ -3926,8 +4100,8 @@ app.get('/api/sync/export-full', (req, res) => {
   }
 });
 
-// 2. Recibir ventas hechas offline en la Caja Local e importarlas en la nube
-app.post('/api/sync/push-sales', (req, res) => {
+// 2. Recibir ventas hechas offline en la Caja Local e importarlas en la nube (SOLO ADMIN)
+app.post('/api/sync/push-sales', requireAdmin, (req, res) => {
   try {
     const { sales } = req.body;
     if (!Array.isArray(sales) || sales.length === 0) {
@@ -4013,7 +4187,7 @@ app.post('/api/sync/push-sales', (req, res) => {
 });
 
 // 3. Estado de sincronización del nodo actual
-app.get('/api/sync/status', (req, res) => {
+app.get('/api/sync/status', requireAdmin, (req, res) => {
   try {
     const isCloud = !!process.env.RAILWAY_ENVIRONMENT;
     let pendingCount = 0;

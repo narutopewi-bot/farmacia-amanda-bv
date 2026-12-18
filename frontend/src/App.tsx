@@ -6,8 +6,15 @@ import {
   CreditCard, Settings as SettingsIcon, Menu, X, LayoutDashboard,
   PanelLeftClose, PanelLeftOpen, RefreshCw
 } from 'lucide-react';
-import { socket } from './socket';
+import { socket, refreshSocketAuth } from './socket';
 import { Product, Customer, Supplier, Employee, OnlineOrder, Sale, Settings, Category } from './types';
+import {
+  getAuthToken,
+  getStoredUser,
+  setAuthSession,
+  clearAuthSession,
+  UNAUTHORIZED_EVENT
+} from './utils/authSession';
 
 // Components
 import { Navbar } from './components/Navbar';
@@ -47,20 +54,40 @@ type AdminTab =
   | 'reports'
   | 'settings';
 
+function isPublicStoreUrl(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const path = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    return (
+      params.get('view') === 'store' ||
+      path.includes('/tienda') ||
+      path.includes('/store') ||
+      path.includes('/catalogo') ||
+      hash.includes('tienda') ||
+      hash.includes('store')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
-  const [currentView, setCurrentView] = useState<'admin' | 'store'>('admin');
+  const [currentView, setCurrentView] = useState<'admin' | 'store'>(() =>
+    isPublicStoreUrl() ? 'store' : 'admin'
+  );
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [isConnected, setIsConnected] = useState(socket.connected);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // User session state (default persisted or prompt login)
+  // Sesión verificada estrictamente contra el servidor (/api/auth/me)
   const [currentUser, setCurrentUser] = useState<Employee | null>(() => {
-    try {
-      const saved = localStorage.getItem('farmasalud_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
+    const token = getAuthToken();
+    return token ? getStoredUser() : null;
+  });
+  const [authChecking, setAuthChecking] = useState<boolean>(() => {
+    if (isPublicStoreUrl()) return false;
+    return Boolean(getAuthToken());
   });
   const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
   const [showRateModal, setShowRateModal] = useState<boolean>(false);
@@ -108,45 +135,35 @@ export function App() {
     });
   };
 
-  // Check URL view parameter (e.g. ?view=store, /tienda, /store, #tienda)
+  // Sincronización de vista pública de tienda por URL
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const path = window.location.pathname.toLowerCase();
-    const hash = window.location.hash.toLowerCase();
-    if (
-      params.get('view') === 'store' ||
-      path.includes('/tienda') ||
-      path.includes('/store') ||
-      path.includes('/catalogo') ||
-      hash.includes('tienda') ||
-      hash.includes('store')
-    ) {
+    if (isPublicStoreUrl()) {
       setCurrentView('store');
     }
   }, []);
 
   const handleLoginSuccess = (user: Employee) => {
     setCurrentUser(user);
-    try {
-      localStorage.setItem('farmasalud_user', JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
+    setAuthChecking(false);
     setShowLoginModal(false);
     setCurrentView('admin');
+    refreshSocketAuth();
     // Cajero goes straight to POS
     if (user.role === 'CAJERO') {
       setActiveTab('pos');
     }
+    fetchAllData();
   };
 
   const handleLogout = () => {
+    clearAuthSession();
     setCurrentUser(null);
-    try {
-      localStorage.removeItem('farmasalud_user');
-    } catch (e) {
-      console.error(e);
-    }
+    setCustomers([]);
+    setSuppliers([]);
+    setEmployees([]);
+    setOrders([]);
+    setCurrentSaleReceipt(null);
+    refreshSocketAuth();
   };
 
   // Core Data
@@ -195,54 +212,52 @@ export function App() {
     }
   };
 
-  // Fetch all core datasets (Ultra-fast consolidated bootstrap)
-  const fetchAllData = async () => {
+  // Fetch catálogo público seguro (solo para Tienda Online)
+  const fetchPublicStoreCatalog = async () => {
+    setLoading(true);
     try {
-      let pJson = [], cJson = [], sJson = [], eJson = [], oJson = [], setJson = null, catJson = [];
-      const res = await fetch('/api/bootstrap');
+      const res = await fetch('/api/store/catalog');
       if (res.ok) {
-        const boot = await res.json();
-        pJson = boot.products || [];
-        cJson = boot.customers || [];
-        sJson = boot.suppliers || [];
-        eJson = boot.employees || [];
-        oJson = boot.orders || [];
-        setJson = boot.settings || null;
-        catJson = boot.categories || [];
-      } else {
-        const [pRes, cRes, sRes, eRes, oRes, setRes, catRes] = await Promise.all([
-          fetch('/api/products'),
-          fetch('/api/customers'),
-          fetch('/api/suppliers'),
-          fetch('/api/employees'),
-          fetch('/api/orders'),
-          fetch('/api/settings'),
-          fetch('/api/categories')
-        ]);
-        [pJson, cJson, sJson, eJson, oJson, setJson, catJson] = await Promise.all([
-          pRes.json(),
-          cRes.json(),
-          sRes.json(),
-          eRes.json(),
-          oRes.json(),
-          setRes.json(),
-          catRes.json()
-        ]);
+        const data = await res.json();
+        setProducts(data.products || []);
+        if (data.settings && data.settings.id) setSettings(data.settings);
+        if (Array.isArray(data.categories)) setCategories(data.categories);
       }
+    } catch (err) {
+      console.error('Error loading public store catalog:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fetch all core datasets (Ultra-fast consolidated bootstrap — solo usuario autenticado)
+  const fetchAllData = async () => {
+    if (!getAuthToken()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const res = await fetch('/api/bootstrap');
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Error al cargar datos del sistema');
+      }
+      const boot = await res.json();
+      const pJson = boot.products || [];
+      const cJson = boot.customers || [];
+      const sJson = boot.suppliers || [];
+      const eJson = boot.employees || [];
+      const oJson = boot.orders || [];
+      const setJson = boot.settings || null;
+      const catJson = boot.categories || [];
 
       setProducts(pJson);
       setCustomers(cJson);
       setSuppliers(sJson);
       setEmployees(eJson);
-      if (currentUser && Array.isArray(eJson)) {
-        const freshUser = eJson.find((emp: Employee) => emp.id === currentUser.id);
-        if (freshUser) {
-          setCurrentUser(freshUser);
-          try {
-            localStorage.setItem('farmasalud_user', JSON.stringify(freshUser));
-          } catch (e) {}
-        }
-      }
       setOrders(oJson);
       if (setJson && setJson.id) setSettings(setJson);
       if (Array.isArray(catJson)) setCategories(catJson);
@@ -304,9 +319,62 @@ export function App() {
     setShowRateModal(false);
   };
 
+  // Validación estricta de sesión y carga según vista (Tienda Pública vs ERP Privado)
   useEffect(() => {
-    fetchAllData();
+    let cancelled = false;
 
+    const handleUnauthorized = () => {
+      handleLogout();
+      setAuthChecking(false);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+
+    if (currentView === 'store') {
+      setAuthChecking(false);
+      fetchPublicStoreCatalog();
+    } else {
+      const token = getAuthToken();
+      if (!token) {
+        clearAuthSession();
+        setCurrentUser(null);
+        setAuthChecking(false);
+        setLoading(false);
+      } else {
+        setAuthChecking(true);
+        fetch('/api/auth/me')
+          .then(async (res) => {
+            if (!res.ok) throw new Error('Unauthorized');
+            return res.json();
+          })
+          .then((data) => {
+            if (cancelled) return;
+            if (data?.user) {
+              setAuthSession(token, data.user);
+              setCurrentUser(data.user);
+              setAuthChecking(false);
+              refreshSocketAuth();
+              fetchAllData();
+            } else {
+              throw new Error('Invalid user');
+            }
+          })
+          .catch(() => {
+            if (cancelled) return;
+            clearAuthSession();
+            setCurrentUser(null);
+            setAuthChecking(false);
+            setLoading(false);
+          });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    };
+  }, [currentView]);
+
+  useEffect(() => {
     // Sockets setup
     function onConnect() {
       setIsConnected(true);
@@ -328,7 +396,7 @@ export function App() {
       });
     }
 
-    // Live order alert from web store
+    // Live order alert from web store (only delivered to authenticated staff room)
     function onNewOrder(newOrder: OnlineOrder) {
       playAlertSound();
       setOrders(prev => [newOrder, ...prev]);
@@ -343,11 +411,13 @@ export function App() {
     }
 
     function onCategoriesUpdated() {
-      fetchAllData();
+      if (currentView === 'store') fetchPublicStoreCatalog();
+      else if (getAuthToken()) fetchAllData();
     }
 
     function onProductDeleted() {
-      fetchAllData();
+      if (currentView === 'store') fetchPublicStoreCatalog();
+      else if (getAuthToken()) fetchAllData();
     }
 
     socket.on('connect', onConnect);
@@ -400,7 +470,7 @@ export function App() {
   ];
 
   const sidebarLinks = allSidebarLinks.filter(link => {
-    if (!currentUser) return true; // Show all if admin preview
+    if (!currentUser) return false; // NUNCA mostrar módulos sin usuario autenticado
     // If user has custom granular permissions configured:
     if (currentUser.permissions && Array.isArray(currentUser.permissions) && currentUser.permissions.length > 0) {
       return currentUser.permissions.includes(link.id);
@@ -419,6 +489,30 @@ export function App() {
   }, [sidebarLinks, activeTab, currentUser]);
 
   const isErpLight = currentView === 'admin' && erpTheme === 'light';
+
+  // BLOQUEO ESTRICTO DE SEGURIDAD: No montar ni renderizar NADA del ERP si no hay sesión validada
+  if (currentView === 'admin') {
+    if (authChecking) {
+      return (
+        <div className={`min-h-screen flex items-center justify-center bg-[#090d16] text-slate-300 text-xs font-bold ${isErpLight ? 'erp-theme-light' : ''}`}>
+          Verificando credenciales y sesión segura...
+        </div>
+      );
+    }
+    if (!currentUser || showLoginModal) {
+      return (
+        <LoginModal
+          erpTheme={erpTheme}
+          onChangeErpTheme={handleChangeErpTheme}
+          onLoginSuccess={handleLoginSuccess}
+          onGoToStore={() => {
+            setShowLoginModal(false);
+            setCurrentView('store');
+          }}
+        />
+      );
+    }
+  }
 
   return (
     <div className={`min-h-screen flex flex-col font-sans ${isErpLight ? 'bg-[#f1f5f9] text-slate-900' : 'bg-[#090d16] text-slate-100'}`}>
@@ -945,8 +1039,8 @@ export function App() {
         }}
       />
 
-      {/* Login Modal: Activated if no user session or user clicked 'Ingresar' */}
-      {(showLoginModal || (!currentUser && currentView === 'admin')) && (
+      {/* Login Modal: Solo si se solicita cambio de usuario manual */}
+      {showLoginModal && (
         <LoginModal
           erpTheme={erpTheme}
           onChangeErpTheme={handleChangeErpTheme}
