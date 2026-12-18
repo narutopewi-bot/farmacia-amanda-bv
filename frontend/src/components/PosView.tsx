@@ -1543,8 +1543,9 @@ export const PosView: React.FC<PosViewProps> = ({
                         <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex items-center justify-between">
                           <div className="flex items-baseline gap-1 truncate">
                             <span className="text-white font-black text-sm font-mono">${product.selling_price.toFixed(2)}</span>
-                            <span className="text-slate-400 text-[10px] font-mono truncate">
-                              / Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="text-slate-400 text-xs font-bold font-mono">/</span>
+                            <span className="text-white font-extrabold text-xs font-mono truncate">
+                              Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                           <span className="text-[10px] font-bold text-emerald-300 bg-emerald-950/80 group-hover:bg-emerald-900 group-hover:text-white px-2 py-0.5 rounded border border-emerald-700/50 shrink-0 transition">
@@ -1623,12 +1624,13 @@ export const PosView: React.FC<PosViewProps> = ({
                           </p>
                         </div>
 
-                        <div className="text-xs font-semibold mt-1 pt-1.5 border-t border-slate-800/80 flex items-baseline gap-1.5 truncate">
+                        <div className="mt-1 pt-1.5 border-t border-slate-800/80 flex items-baseline gap-1.5 truncate">
                           <span className="text-white font-black text-sm font-mono">
                             ${product.selling_price.toFixed(2)}
                           </span>
-                          <span className="text-slate-400 text-[10px] font-medium font-mono truncate">
-                            / Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <span className="text-slate-400 text-xs font-bold font-mono">/</span>
+                          <span className="text-white font-extrabold text-xs font-mono truncate">
+                            Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                         </div>
                       </div>
@@ -1725,7 +1727,7 @@ export const PosView: React.FC<PosViewProps> = ({
                     <span className="text-emerald-400 font-black text-xs font-mono block leading-none">
                       ${(product.selling_price * quantity).toFixed(2)}
                     </span>
-                    <span className="text-slate-400 text-[9px] font-medium font-mono block leading-none mt-0.5">
+                    <span className="text-white text-[10px] font-bold font-mono block leading-none mt-0.5">
                       Bs. {(product.selling_price * quantity * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -1760,7 +1762,7 @@ export const PosView: React.FC<PosViewProps> = ({
               </div>
               <div>
                 <span className="text-[9px] uppercase font-bold text-slate-400 block leading-tight">Tasa BCV</span>
-                <span className="text-xs font-mono font-bold text-slate-300 leading-tight">Bs. {rate.toFixed(2)}</span>
+                <span className="text-xs font-mono font-extrabold text-white leading-tight">Bs. {rate.toFixed(2)}</span>
               </div>
             </div>
 
