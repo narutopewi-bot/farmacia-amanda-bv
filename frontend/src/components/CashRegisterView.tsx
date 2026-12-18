@@ -139,7 +139,11 @@ const SYSTEM_METHOD_CATALOG: Omit<CajaMetodoDetalle, 'count' | 'ventas_usd' | 'v
   }))
 ];
 
-function buildAllPaymentMethods(cajasList: Caja[]): CajaMetodoDetalle[] {
+function isPaymentMethodUsed(m: CajaMetodoDetalle): boolean {
+  return m.count > 0 || Math.abs(Number(m.total_usd) || 0) > 0.001 || Math.abs(Number(m.total_bs) || 0) > 0.001;
+}
+
+function buildUsedPaymentMethods(cajasList: Caja[]): CajaMetodoDetalle[] {
   const map = new Map<string, CajaMetodoDetalle>();
   for (const def of SYSTEM_METHOD_CATALOG) {
     map.set(def.group_key, {
@@ -188,7 +192,7 @@ function buildAllPaymentMethods(cajasList: Caja[]): CajaMetodoDetalle[] {
     }
   }
 
-  return Array.from(map.values());
+  return Array.from(map.values()).filter(isPaymentMethodUsed);
 }
 
 function getMethodVisualStyle(groupKey: string, hasActivity: boolean) {
@@ -274,10 +278,31 @@ const MethodBreakdownGrid: React.FC<{
   tasaBcv: number;
   compact?: boolean;
 }> = ({ methods, tasaBcv, compact = false }) => {
+  if (methods.length === 0) {
+    return (
+      <div className="p-4 rounded-2xl border border-dashed border-slate-700/80 bg-[#0f172a] text-center text-xs font-semibold text-slate-400">
+        Sin cobros registrados por métodos de pago en este turno todavía.
+      </div>
+    );
+  }
+
+  const gridColsClass =
+    methods.length === 1
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-2'
+      : methods.length === 2
+        ? 'grid-cols-1 sm:grid-cols-2'
+        : methods.length === 3
+          ? 'grid-cols-1 sm:grid-cols-3'
+          : methods.length === 4
+            ? 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
+            : compact
+              ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+              : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+
   return (
-    <div className={`grid grid-cols-2 sm:grid-cols-3 ${compact ? 'lg:grid-cols-4 xl:grid-cols-5' : 'lg:grid-cols-5'} gap-2.5`}>
+    <div className={`grid ${gridColsClass} gap-2.5`}>
       {methods.map((m) => {
-        const hasActivity = m.total_usd > 0.001 || m.total_bs > 0.001 || m.count > 0;
+        const hasActivity = isPaymentMethodUsed(m);
         const style = getMethodVisualStyle(m.group_key, hasActivity);
         const Icon = style.IconComp;
         const displayBs = m.total_bs > 0 ? m.total_bs : m.total_usd * (tasaBcv || 1);
@@ -541,18 +566,18 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   const totGavetaUSD = abiertas.reduce((acc, c) => acc + (c.total_esperado_efectivo || 0), 0);
   const totEsperadoGeneralUSD = abiertas.reduce((acc, c) => acc + (c.total_esperado_general || 0), 0);
 
-  const consolidatedMethods = useMemo(() => buildAllPaymentMethods(abiertas), [abiertas]);
+  const consolidatedMethods = useMemo(() => buildUsedPaymentMethods(abiertas), [abiertas]);
 
   // Cálculos dinámicos en Modal de Cierre
   const esperadoCierre = cajaACerrar ? cajaACerrar.total_esperado_efectivo : 0;
   const declaradoEfectivoNum = parseFloat(decEfectivo) || 0;
   const difCierre = decEfectivo === '' ? 0 : Number((declaradoEfectivoNum - esperadoCierre).toFixed(2));
   const cierreMethods = useMemo(
-    () => (cajaACerrar ? buildAllPaymentMethods([cajaACerrar]) : []),
+    () => (cajaACerrar ? buildUsedPaymentMethods([cajaACerrar]) : []),
     [cajaACerrar]
   );
   const ticketMethods = useMemo(
-    () => (cajaTicket ? buildAllPaymentMethods([cajaTicket]) : []),
+    () => (cajaTicket ? buildUsedPaymentMethods([cajaTicket]) : []),
     [cajaTicket]
   );
 
@@ -593,7 +618,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Arqueo en vivo de los 25 métodos de pago del sistema, cierres con iconos e impresión térmica 80mm
+              Arqueo en vivo por método de pago utilizado, cierres con iconos e impresión térmica 80mm
             </p>
           </div>
         </div>
@@ -741,15 +766,15 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 </div>
               </div>
 
-              {/* TODOS LOS MÉTODOS DE PAGO DEL SISTEMA (CONSOLIDADOS) */}
+              {/* MÉTODOS DE PAGO UTILIZADOS (CONSOLIDADOS) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                     <CreditCard className="w-4 h-4 text-emerald-400" />
-                    <span>Desglose Completo de Todos los Métodos de Pago ({consolidatedMethods.length} Métodos del Sistema)</span>
+                    <span>Desglose por Método de Pago Utilizado</span>
                   </h4>
                   <span className="text-[11px] font-bold text-emerald-400">
-                    {consolidatedMethods.filter(m => m.count > 0 || m.total_usd > 0).length} con movimientos hoy
+                    {consolidatedMethods.length} {consolidatedMethods.length === 1 ? 'método utilizado hoy' : 'métodos utilizados hoy'}
                   </span>
                 </div>
 
@@ -776,7 +801,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
 
             <div className="grid grid-cols-1 gap-5">
               {abiertas.map((c) => {
-                const terminalMethods = buildAllPaymentMethods([c]);
+                const terminalMethods = buildUsedPaymentMethods([c]);
                 return (
                   <div key={c.id} className="bg-[#0b1120] rounded-3xl shadow-md border border-slate-800 overflow-hidden flex flex-col justify-between">
                     {/* Cabecera individual */}
@@ -859,7 +884,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
 
                       <div className="space-y-2">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                          Todos los Métodos de Pago en {c.nombre_caja || 'Caja 1'} ({terminalMethods.length})
+                          Métodos de Pago Utilizados en {c.nombre_caja || 'Caja 1'} ({terminalMethods.length})
                         </span>
                         <MethodBreakdownGrid methods={terminalMethods} tasaBcv={c.tasa_bcv_apertura || estadoGlobal.tasa_bcv || 1} compact />
                       </div>
@@ -1232,7 +1257,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
 
               <div className="pt-2 border-t border-slate-800 space-y-2">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                  Desglose de Todos los Métodos de Pago ({cierreMethods.length})
+                  Métodos de Pago Utilizados en el Turno ({cierreMethods.length})
                 </span>
                 <div className="max-h-56 overflow-y-auto pr-1">
                   <MethodBreakdownGrid
@@ -1398,23 +1423,27 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 <div className="flex justify-between"><span>Fecha Apertura:</span><span>{cajaTicket.fecha_apertura}</span></div>
               </div>
 
-              {/* Todos los 25 métodos en el ticket de cierre */}
+              {/* Métodos utilizados en el ticket de cierre */}
               <div className="border-t border-b border-dashed border-slate-400 py-2 space-y-1 text-[10px]">
                 <div className="flex justify-between font-bold text-[11px] pb-1 border-b border-slate-200">
                   <span>Fondo Inicial ($):</span>
                   <strong>${cajaTicket.monto_apertura_usd.toFixed(2)}</strong>
                 </div>
-                <p className="font-black text-slate-900 uppercase pt-1">DESGLOSE POR METODO DE PAGO:</p>
-                {ticketMethods.map((m) => (
-                  <div key={m.group_key} className="flex justify-between gap-2">
-                    <span className={m.count > 0 || m.total_usd > 0 ? 'font-bold text-black' : 'text-slate-600'}>
-                      {m.label} ({m.count}):
-                    </span>
-                    <span className={m.count > 0 || m.total_usd > 0 ? 'font-bold text-black text-right' : 'text-slate-600 text-right'}>
-                      ${m.total_usd.toFixed(2)} / Bs. {m.total_bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                ))}
+                <p className="font-black text-slate-900 uppercase pt-1">DESGLOSE POR METODO UTILIZADO:</p>
+                {ticketMethods.length === 0 ? (
+                  <p className="text-slate-600 italic">Sin movimientos registrados por métodos de pago.</p>
+                ) : (
+                  ticketMethods.map((m) => (
+                    <div key={m.group_key} className="flex justify-between gap-2">
+                      <span className="font-bold text-black">
+                        {m.label} ({m.count}):
+                      </span>
+                      <span className="font-bold text-black text-right">
+                        ${m.total_usd.toFixed(2)} / Bs. {m.total_bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  ))
+                )}
                 <div className="flex justify-between font-bold text-slate-900 pt-1.5 border-t border-slate-300 text-[11px]">
                   <span>TOTAL VENTAS ($):</span><strong>${cajaTicket.total_ventas.toFixed(2)}</strong>
                 </div>
