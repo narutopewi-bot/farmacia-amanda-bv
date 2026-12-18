@@ -1540,12 +1540,13 @@ export const PosView: React.FC<PosViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex items-center justify-between">
-                          <div className="flex items-baseline gap-1 truncate">
-                            <span className="text-white font-black text-sm font-mono">${product.selling_price.toFixed(2)}</span>
-                            <span className="text-slate-400 text-xs font-bold font-mono">/</span>
-                            <span className="text-white font-extrabold text-xs font-mono truncate">
+                        <div className="mt-2 pt-1.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-white font-black text-sm sm:text-base font-mono block leading-tight">
                               Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                            <span className="text-emerald-400 font-bold text-[11px] font-mono block leading-tight mt-0.5">
+                              ${product.selling_price.toFixed(2)} USD
                             </span>
                           </div>
                           <span className="text-[10px] font-bold text-emerald-300 bg-emerald-950/80 group-hover:bg-emerald-900 group-hover:text-white px-2 py-0.5 rounded border border-emerald-700/50 shrink-0 transition">
@@ -1624,13 +1625,12 @@ export const PosView: React.FC<PosViewProps> = ({
                           </p>
                         </div>
 
-                        <div className="mt-1 pt-1.5 border-t border-slate-800/80 flex items-baseline gap-1.5 truncate">
-                          <span className="text-white font-black text-sm font-mono">
-                            ${product.selling_price.toFixed(2)}
-                          </span>
-                          <span className="text-slate-400 text-xs font-bold font-mono">/</span>
-                          <span className="text-white font-extrabold text-xs font-mono truncate">
+                        <div className="mt-1 pt-1.5 border-t border-slate-800/80">
+                          <span className="text-white font-black text-base sm:text-lg font-mono block leading-tight">
                             Bs. {(product.selling_price * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <span className="text-emerald-400 font-bold text-[11px] sm:text-xs font-mono block leading-tight mt-0.5">
+                            ${product.selling_price.toFixed(2)} USD
                           </span>
                         </div>
                       </div>
@@ -1723,12 +1723,12 @@ export const PosView: React.FC<PosViewProps> = ({
                   </div>
 
                   {/* Line Total */}
-                  <div className="text-right shrink-0 min-w-[65px]">
-                    <span className="text-emerald-400 font-black text-xs font-mono block leading-none">
-                      ${(product.selling_price * quantity).toFixed(2)}
-                    </span>
-                    <span className="text-white text-[10px] font-bold font-mono block leading-none mt-0.5">
+                  <div className="text-right shrink-0 min-w-[82px]">
+                    <span className="text-white font-black text-xs sm:text-sm font-mono block leading-none">
                       Bs. {(product.selling_price * quantity * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-emerald-400 text-[10px] font-bold font-mono block leading-none mt-1">
+                      ${(product.selling_price * quantity).toFixed(2)} USD
                     </span>
                   </div>
 
@@ -1774,10 +1774,10 @@ export const PosView: React.FC<PosViewProps> = ({
               </div>
               <div className="text-right">
                 <span className="text-xl sm:text-2xl font-black text-white font-mono block leading-none">
-                  ${totalUsd.toFixed(2)}
-                </span>
-                <span className="text-[11px] font-bold text-emerald-400 font-mono mt-0.5 block leading-none">
                   Bs. {(totalUsd * rate).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+                <span className="text-xs font-bold text-emerald-400 font-mono mt-1 block leading-none">
+                  ${totalUsd.toFixed(2)} USD
                 </span>
               </div>
             </div>
@@ -1922,14 +1922,14 @@ export const PosView: React.FC<PosViewProps> = ({
             {/* Banner de Total Factura Multimoneda */}
             <div className="grid grid-cols-2 gap-3 bg-[#0f172a] border border-slate-800 p-4 rounded-2xl shadow-inner">
               <div>
-                <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">Total Factura ($)</span>
-                <span className="text-2xl sm:text-3xl font-black text-emerald-400 font-mono">${totalUsd.toFixed(2)}</span>
-              </div>
-              <div className="text-right">
                 <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">Total en Bolívares</span>
-                <span className="text-xl sm:text-2xl font-black text-white font-mono">
+                <span className="text-2xl sm:text-3xl font-black text-white font-mono">
                   Bs. {totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] font-extrabold text-slate-400 block uppercase tracking-wider">Total Factura ($)</span>
+                <span className="text-lg sm:text-xl font-black text-emerald-400 font-mono">${totalUsd.toFixed(2)}</span>
               </div>
             </div>
 
