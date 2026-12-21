@@ -83,12 +83,19 @@ export interface Caja {
   abonos_punto_bs: number;
   abonos_efectivo_bs: number;
   total_abonos_bs: number;
+  esperado_efectivo_bs?: number;
+  esperado_efectivo_bs_usd?: number;
+  esperado_efectivo_divisas?: number;
   total_esperado_efectivo: number;
   total_esperado_general: number;
   declarado_efectivo: number;
+  declarado_efectivo_bs?: number;
+  declarado_efectivo_divisas?: number;
   declarado_zelle: number;
   declarado_pagomovil: number;
+  declarado_pagomovil_bs?: number;
   declarado_punto: number;
+  declarado_punto_bs?: number;
   total_declarado: number;
   diferencia_efectivo: number;
   diferencia_general: number;
@@ -372,11 +379,12 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   const [obsApertura, setObsApertura] = useState('');
   const [aperturaEmpleadoId, setAperturaEmpleadoId] = useState<number>(employees[0]?.id || 1);
 
-  // Form Cierre
-  const [decEfectivo, setDecEfectivo] = useState('');
+  // Form Cierre (en moneda real: Efectivo Bs + Efectivo Divisas $, Pago Móvil Bs, Punto Bs, Zelle $)
+  const [decEfectivoBs, setDecEfectivoBs] = useState('');
+  const [decEfectivoDivisas, setDecEfectivoDivisas] = useState('');
   const [decZelle, setDecZelle] = useState('0.00');
-  const [decPagoMovil, setDecPagoMovil] = useState('0.00');
-  const [decPunto, setDecPunto] = useState('0.00');
+  const [decPagoMovilBs, setDecPagoMovilBs] = useState('0.00');
+  const [decPuntoBs, setDecPuntoBs] = useState('0.00');
   const [obsCierre, setObsCierre] = useState('');
 
   // Toast / Mensaje
@@ -480,12 +488,22 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   };
 
   // Cierre helpers
+  const resolveBsToUsdFrontend = (declaredBs: number, expectedBs: number, expectedBsUsd: number, rate: number) => {
+    const safeRate = rate > 0 ? rate : 1;
+    if (expectedBs > 0) {
+      if (Math.abs(declaredBs - expectedBs) < 0.01) return expectedBsUsd;
+      return Math.max(0, expectedBsUsd + (declaredBs - expectedBs) / safeRate);
+    }
+    return Math.max(0, declaredBs / safeRate);
+  };
+
   const handleOpenModalCerrar = (caja: Caja) => {
     setCajaACerrar(caja);
-    setDecEfectivo('');
-    setDecZelle(caja.ventas_zelle.toFixed(2));
-    setDecPagoMovil(caja.ventas_pagomovil.toFixed(2));
-    setDecPunto(caja.ventas_punto.toFixed(2));
+    setDecEfectivoBs('');
+    setDecEfectivoDivisas('');
+    setDecZelle(((caja.ventas_zelle || 0) + (caja.abonos_zelle || 0)).toFixed(2));
+    setDecPagoMovilBs(((caja.ventas_pagomovil_bs || 0) + (caja.abonos_pagomovil_bs || 0)).toFixed(2));
+    setDecPuntoBs(((caja.ventas_punto_bs || 0) + (caja.abonos_punto_bs || 0)).toFixed(2));
     setObsCierre('');
     setShowCloseModal(true);
   };
@@ -495,16 +513,25 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
     if (!cajaACerrar) return;
     setActionLoading(true);
 
+    const decEfBsNum = Math.max(0, parseFloat(decEfectivoBs) || 0);
+    const decEfDivNum = Math.max(0, parseFloat(decEfectivoDivisas) || 0);
+    const decPmBsNum = Math.max(0, parseFloat(decPagoMovilBs) || 0);
+    const decPuntoBsNum = Math.max(0, parseFloat(decPuntoBs) || 0);
+
     try {
       const res = await fetch('/api/cajas/cerrar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           caja_id: cajaACerrar.id,
-          declarado_efectivo: parseFloat(decEfectivo) || 0,
+          declarado_efectivo_bs: decEfBsNum,
+          declarado_efectivo_divisas: decEfDivNum,
+          declarado_efectivo: totalDeclaradoEfectivoUsd,
           declarado_zelle: parseFloat(decZelle) || 0,
-          declarado_pagomovil: parseFloat(decPagoMovil) || 0,
-          declarado_punto: parseFloat(decPunto) || 0,
+          declarado_pagomovil_bs: decPmBsNum,
+          declarado_pagomovil: decPmUsdEquiv,
+          declarado_punto_bs: decPuntoBsNum,
+          declarado_punto: decPuntoUsdEquiv,
           observaciones: obsCierre,
           usuario_cierre_id: cajaACerrar.usuario_apertura_id,
           usuario_cierre_nombre: cajaACerrar.usuario_apertura_nombre
@@ -568,10 +595,29 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
 
   const consolidatedMethods = useMemo(() => buildUsedPaymentMethods(abiertas), [abiertas]);
 
-  // Cálculos dinámicos en Modal de Cierre
+  // Cálculos dinámicos en Modal de Cierre (en Bs. y $ USD combinados)
+  const tasaCierreModal = estadoGlobal.tasa_bcv || cajaACerrar?.tasa_bcv_apertura || 1;
   const esperadoCierre = cajaACerrar ? cajaACerrar.total_esperado_efectivo : 0;
-  const declaradoEfectivoNum = parseFloat(decEfectivo) || 0;
-  const difCierre = decEfectivo === '' ? 0 : Number((declaradoEfectivoNum - esperadoCierre).toFixed(2));
+  const esperadoEfBs = cajaACerrar ? (cajaACerrar.esperado_efectivo_bs ?? ((cajaACerrar.ventas_efectivo_bs || 0) + (cajaACerrar.abonos_efectivo_bs || 0))) : 0;
+  const esperadoEfBsUsd = cajaACerrar ? (cajaACerrar.esperado_efectivo_bs_usd ?? Number((esperadoEfBs / tasaCierreModal).toFixed(2))) : 0;
+  const esperadoEfDivisas = cajaACerrar ? (cajaACerrar.esperado_efectivo_divisas ?? Number(Math.max(0, esperadoCierre - esperadoEfBsUsd).toFixed(2))) : 0;
+
+  const cashTouched = decEfectivoBs !== '' || decEfectivoDivisas !== '';
+  const decEfBsNum = Math.max(0, parseFloat(decEfectivoBs) || 0);
+  const decEfDivNum = Math.max(0, parseFloat(decEfectivoDivisas) || 0);
+  const decEfBsUsdEquiv = resolveBsToUsdFrontend(decEfBsNum, esperadoEfBs, esperadoEfBsUsd, tasaCierreModal);
+  const totalDeclaradoEfectivoUsd = Number((decEfDivNum + decEfBsUsdEquiv).toFixed(2));
+
+  const esperadoPmBs = cajaACerrar ? Number(((cajaACerrar.ventas_pagomovil_bs || 0) + (cajaACerrar.abonos_pagomovil_bs || 0)).toFixed(2)) : 0;
+  const esperadoPmUsd = cajaACerrar ? Number(((cajaACerrar.ventas_pagomovil || 0) + (cajaACerrar.abonos_pagomovil || 0)).toFixed(2)) : 0;
+  const decPmUsdEquiv = Number(resolveBsToUsdFrontend(Math.max(0, parseFloat(decPagoMovilBs) || 0), esperadoPmBs, esperadoPmUsd, tasaCierreModal).toFixed(2));
+
+  const esperadoPuntoBs = cajaACerrar ? Number(((cajaACerrar.ventas_punto_bs || 0) + (cajaACerrar.abonos_punto_bs || 0)).toFixed(2)) : 0;
+  const esperadoPuntoUsd = cajaACerrar ? Number(((cajaACerrar.ventas_punto || 0) + (cajaACerrar.abonos_punto || 0)).toFixed(2)) : 0;
+  const decPuntoUsdEquiv = Number(resolveBsToUsdFrontend(Math.max(0, parseFloat(decPuntoBs) || 0), esperadoPuntoBs, esperadoPuntoUsd, tasaCierreModal).toFixed(2));
+
+  const difCierre = !cashTouched ? 0 : Number((totalDeclaradoEfectivoUsd - esperadoCierre).toFixed(2));
+  const difCierreBs = Number((difCierre * tasaCierreModal).toFixed(2));
   const cierreMethods = useMemo(
     () => (cajaACerrar ? buildUsedPaymentMethods([cajaACerrar]) : []),
     [cajaACerrar]
@@ -1240,18 +1286,23 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               </button>
             </div>
 
-            {/* Resumen Esperado por el Sistema + TODOS los 25 métodos */}
+            {/* Resumen Esperado por el Sistema + métodos utilizados */}
             <div className="bg-[#080d19] border border-slate-800 p-4 rounded-2xl mb-4 space-y-3">
               <div className="flex flex-wrap justify-between items-baseline border-b border-slate-800 pb-2 gap-2">
                 <span className="text-xs text-slate-400 uppercase font-bold">Efectivo Esperado en Gaveta:</span>
-                <span className="text-2xl font-black text-emerald-400 font-mono">
-                  ${cajaACerrar.total_esperado_efectivo.toFixed(2)}
-                </span>
+                <div className="text-right">
+                  <span className="text-2xl font-black text-emerald-400 font-mono block">
+                    ${cajaACerrar.total_esperado_efectivo.toFixed(2)}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-400 font-mono">
+                    ≈ Bs. {(cajaACerrar.total_esperado_efectivo * tasaCierreModal).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-300">
                 <div>Fondo Base: <strong className="text-white font-mono">${cajaACerrar.monto_apertura_usd.toFixed(2)}</strong></div>
-                <div>Ventas Efectivo: <strong className="text-white font-mono">${cajaACerrar.ventas_efectivo.toFixed(2)}</strong></div>
-                <div>Abonos Efectivo: <strong className="text-white font-mono">${cajaACerrar.abonos_efectivo.toFixed(2)}</strong></div>
+                <div>Efectivo Bs.: <strong className="text-amber-300 font-mono">Bs. {esperadoEfBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
+                <div>Divisas Gaveta: <strong className="text-emerald-300 font-mono">${esperadoEfDivisas.toFixed(2)}</strong></div>
                 <div>Total Sistema: <strong className="text-white font-mono">${cajaACerrar.total_esperado_general.toFixed(2)}</strong></div>
               </div>
 
@@ -1262,88 +1313,149 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 <div className="max-h-56 overflow-y-auto pr-1">
                   <MethodBreakdownGrid
                     methods={cierreMethods}
-                    tasaBcv={cajaACerrar.tasa_bcv_apertura || estadoGlobal.tasa_bcv || 1}
+                    tasaBcv={tasaCierreModal}
                     compact
                   />
                 </div>
               </div>
             </div>
 
-            {/* Formulario de Conteo Declarado */}
+            {/* Formulario de Conteo Declarado en Moneda Real (Bs. y $ USD) */}
             <form onSubmit={handleSubmitCierre} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
-                  Efectivo Total Contado en Gaveta ($ USD Físicos) <span className="text-rose-400">*</span>
-                </label>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 font-bold">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    value={decEfectivo}
-                    onChange={(e) => setDecEfectivo(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full pl-8 pr-3.5 py-2.5 bg-[#070b14] border border-slate-700 rounded-xl text-emerald-400 font-black text-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
-                  />
+              <div className="p-3.5 bg-[#080d19] border border-slate-800 rounded-2xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black text-slate-200 uppercase tracking-wider">
+                    Conteo de Efectivo en Gaveta <span className="text-rose-400">*</span>
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-emerald-400">
+                    Total combinado: ${totalDeclaradoEfectivoUsd.toFixed(2)} USD
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-amber-300 uppercase">
+                        Efectivo Contado (Bs.)
+                      </label>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Esperado: Bs. {esperadoEfBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-amber-400 font-bold text-xs">Bs.</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={decEfectivoBs}
+                        onChange={(e) => setDecEfectivoBs(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[#070b14] border border-slate-700 rounded-xl text-amber-300 font-black text-lg focus:ring-2 focus:ring-amber-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                      Equivalente: <strong className="text-slate-200">${decEfBsUsdEquiv.toFixed(2)} USD</strong> (Tasa Bs. {tasaCierreModal.toFixed(2)})
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold text-emerald-300 uppercase">
+                        Efectivo Divisas ($ USD)
+                      </label>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Esperado: ${esperadoEfDivisas.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-emerald-400 font-bold">$</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={decEfectivoDivisas}
+                        onChange={(e) => setDecEfectivoDivisas(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-8 pr-3.5 py-2.5 bg-[#070b14] border border-slate-700 rounded-xl text-emerald-400 font-black text-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                      Solo billetes físicos USD (si no recibió, deje 0)
+                    </p>
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Zelle Declarado ($)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={decZelle}
-                    onChange={(e) => setDecZelle(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Zelle Declarado ($ USD)</label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-purple-400 font-bold text-xs">$</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={decZelle}
+                      onChange={(e) => setDecZelle(e.target.value)}
+                      className="w-full pl-7 pr-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Pago Móvil / Transf ($)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={decPagoMovil}
-                    onChange={(e) => setDecPagoMovil(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Pago Móvil / Transf (Bs.)</label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-sky-400 font-bold text-[11px]">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={decPagoMovilBs}
+                      onChange={(e) => setDecPagoMovilBs(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                    ≈ ${decPmUsdEquiv.toFixed(2)} USD
+                  </span>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">Punto / Biopago ($)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={decPunto}
-                    onChange={(e) => setDecPunto(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Punto / Biopago (Bs.)</label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-amber-400 font-bold text-[11px]">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={decPuntoBs}
+                      onChange={(e) => setDecPuntoBs(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-xs font-bold text-white font-mono focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono block mt-0.5">
+                    ≈ ${decPuntoUsdEquiv.toFixed(2)} USD
+                  </span>
                 </div>
               </div>
 
               {/* Insignia de Cuadre en Tiempo Real */}
-              <div className={`p-3.5 rounded-xl border flex items-center justify-between text-xs font-bold transition-all ${
-                decEfectivo === '' ? 'bg-slate-900 border-slate-800 text-slate-400' :
+              <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs font-bold transition-all ${
+                !cashTouched ? 'bg-slate-900 border-slate-800 text-slate-400' :
                 Math.abs(difCierre) < 0.01 ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' :
                 difCierre > 0 ? 'bg-blue-950/40 border-blue-500/40 text-blue-300' :
                 'bg-rose-950/40 border-rose-500/40 text-rose-300'
               }`}>
                 <span className="flex items-center gap-1.5">
-                  {decEfectivo === '' ? <Calculator className="w-4 h-4" /> :
+                  {!cashTouched ? <Calculator className="w-4 h-4" /> :
                    Math.abs(difCierre) < 0.01 ? <CheckCircle2 className="w-4 h-4" /> :
                    difCierre > 0 ? <TrendingUp className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                   <span>Diferencia en Efectivo:</span>
                 </span>
-                <span className="text-sm font-black font-mono">
-                  {decEfectivo === '' ? '$0.00' :
-                   Math.abs(difCierre) < 0.01 ? 'CUADRE EXACTO ($0.00)' :
-                   difCierre > 0 ? `SOBRANTE: +$${difCierre.toFixed(2)}` :
-                   `FALTANTE: -$${Math.abs(difCierre).toFixed(2)}`}
+                <span className="text-sm font-black font-mono text-right">
+                  {!cashTouched ? '$0.00 / Bs. 0,00' :
+                   Math.abs(difCierre) < 0.01 ? 'CUADRE EXACTO ($0.00 / Bs. 0,00)' :
+                   difCierre > 0 ? `SOBRANTE: +$${difCierre.toFixed(2)} (+Bs. ${Math.abs(difCierreBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })})` :
+                   `FALTANTE: -$${Math.abs(difCierre).toFixed(2)} (-Bs. ${Math.abs(difCierreBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })})`}
                 </span>
               </div>
 
@@ -1370,7 +1482,7 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
                 </button>
                 <button
                   type="submit"
-                  disabled={actionLoading || decEfectivo === ''}
+                  disabled={actionLoading || !cashTouched}
                   className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-rose-600/30 transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Lock className="w-4 h-4" />
@@ -1459,6 +1571,24 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between font-bold"><span>Total Esperado Efectivo:</span><strong>${cajaTicket.total_esperado_efectivo.toFixed(2)}</strong></div>
                 <div className="flex justify-between font-bold"><span>Efectivo Declarado:</span><strong>${cajaTicket.declarado_efectivo.toFixed(2)}</strong></div>
+                {((cajaTicket.declarado_efectivo_bs || 0) > 0 || (cajaTicket.declarado_efectivo_divisas || 0) > 0) && (
+                  <div className="flex justify-between text-[10px] text-slate-700 pl-2">
+                    <span>• Conteo Gaveta:</span>
+                    <span>Bs. {(cajaTicket.declarado_efectivo_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} + ${(cajaTicket.declarado_efectivo_divisas || 0).toFixed(2)} USD</span>
+                  </div>
+                )}
+                {(cajaTicket.declarado_punto_bs || 0) > 0 && (
+                  <div className="flex justify-between text-[10px] text-slate-700">
+                    <span>Punto / Biopago Decl.:</span>
+                    <span>Bs. {(cajaTicket.declarado_punto_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} (${cajaTicket.declarado_punto.toFixed(2)})</span>
+                  </div>
+                )}
+                {(cajaTicket.declarado_pagomovil_bs || 0) > 0 && (
+                  <div className="flex justify-between text-[10px] text-slate-700">
+                    <span>Pago Móvil Decl.:</span>
+                    <span>Bs. {(cajaTicket.declarado_pagomovil_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} (${cajaTicket.declarado_pagomovil.toFixed(2)})</span>
+                  </div>
+                )}
                 <div className={`flex justify-between text-xs font-black pt-1 border-t border-slate-400 ${
                   cajaTicket.diferencia_efectivo === 0 ? 'text-slate-900' :
                   cajaTicket.diferencia_efectivo > 0 ? 'text-emerald-800' : 'text-rose-800'

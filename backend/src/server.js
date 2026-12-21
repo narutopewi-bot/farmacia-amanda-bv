@@ -2466,6 +2466,20 @@ function calcularMetricasCaja(caja) {
     total_bs: Number(entry.total_bs.toFixed(2))
   }));
 
+  // Desglose real en gaveta física: Efectivo Bolívares (01, 13) vs Divisas USD (Fondo Base + 14, 20..24)
+  let esperado_efectivo_bs = 0;
+  let esperado_efectivo_bs_usd = 0;
+  let ventas_efectivo_divisas = 0;
+  for (const item of desglose_metodos) {
+    if (item.group_key === '01' || item.group_key === '13') {
+      esperado_efectivo_bs += item.total_bs;
+      esperado_efectivo_bs_usd += item.total_usd;
+    } else if (['14', '20', '21', '22', '23', '24'].includes(item.group_key)) {
+      ventas_efectivo_divisas += item.total_usd;
+    }
+  }
+  const esperado_efectivo_divisas = Number((montoAperturaUsd + ventas_efectivo_divisas).toFixed(2));
+
   return {
     ...caja,
     monto_apertura_usd: Number(montoAperturaUsd.toFixed(2)),
@@ -2491,6 +2505,9 @@ function calcularMetricasCaja(caja) {
     abonos_punto_bs: Number(abonos_punto_bs.toFixed(2)),
     abonos_efectivo_bs: Number(abonos_efectivo_bs.toFixed(2)),
     total_abonos_bs: Number(total_abonos_bs.toFixed(2)),
+    esperado_efectivo_bs: Number(esperado_efectivo_bs.toFixed(2)),
+    esperado_efectivo_bs_usd: Number(esperado_efectivo_bs_usd.toFixed(2)),
+    esperado_efectivo_divisas,
     total_esperado_efectivo,
     total_esperado_general,
     desglose_metodos,
@@ -2559,13 +2576,20 @@ function serializarCaja(cajaRow, detalle = false) {
     abonos_efectivo_bs: m.abonos_efectivo_bs,
     total_abonos_bs: m.total_abonos_bs,
 
+    esperado_efectivo_bs: m.esperado_efectivo_bs,
+    esperado_efectivo_bs_usd: m.esperado_efectivo_bs_usd,
+    esperado_efectivo_divisas: m.esperado_efectivo_divisas,
     total_esperado_efectivo: m.total_esperado_efectivo,
     total_esperado_general: m.total_esperado_general,
 
     declarado_efectivo: Number(m.declarado_efectivo || m.closing_balance_actual || 0),
+    declarado_efectivo_bs: Number(m.declarado_efectivo_bs || 0),
+    declarado_efectivo_divisas: Number(m.declarado_efectivo_divisas ?? m.declarado_efectivo ?? m.closing_balance_actual ?? 0),
     declarado_zelle: Number(m.declarado_zelle || 0),
     declarado_pagomovil: Number(m.declarado_pagomovil || 0),
+    declarado_pagomovil_bs: Number(m.declarado_pagomovil_bs || 0),
     declarado_punto: Number(m.declarado_punto || 0),
+    declarado_punto_bs: Number(m.declarado_punto_bs || 0),
     total_declarado: Number(m.total_declarado || m.closing_balance_actual || 0),
 
     diferencia_efectivo: Number(m.diferencia_efectivo || m.difference || 0),
@@ -2682,14 +2706,27 @@ app.post('/api/cajas/abrir', (req, res) => {
 });
 
 // 8.3. Cerrar turno / caja (Arqueo Z)
+function resolveDeclaredBsToUsd(declaredBs, expectedBs, expectedBsUsd, rate) {
+  const safeRate = rate > 0 ? rate : 1;
+  if (expectedBs > 0) {
+    if (Math.abs(declaredBs - expectedBs) < 0.01) return expectedBsUsd;
+    return Math.max(0, expectedBsUsd + (declaredBs - expectedBs) / safeRate);
+  }
+  return Math.max(0, declaredBs / safeRate);
+}
+
 app.post('/api/cajas/cerrar', (req, res) => {
   try {
     const {
       caja_id,
       declarado_efectivo,
+      declarado_efectivo_bs,
+      declarado_efectivo_divisas,
       declarado_zelle,
       declarado_pagomovil,
+      declarado_pagomovil_bs,
       declarado_punto,
+      declarado_punto_bs,
       observaciones,
       usuario_cierre_id,
       usuario_cierre_nombre
@@ -2712,10 +2749,40 @@ app.post('/api/cajas/cerrar', (req, res) => {
 
     const metricas = calcularMetricasCaja(caja);
 
-    const dec_ef = Math.max(0, Number(declarado_efectivo) || 0);
+    const hasCashBreakdown = declarado_efectivo_bs !== undefined || declarado_efectivo_divisas !== undefined;
+    const dec_ef_bs = hasCashBreakdown ? Math.max(0, Number(declarado_efectivo_bs) || 0) : 0;
+    const dec_ef_div = hasCashBreakdown
+      ? Math.max(0, Number(declarado_efectivo_divisas) || 0)
+      : Math.max(0, Number(declarado_efectivo) || 0);
+    const dec_ef_bs_usd = hasCashBreakdown
+      ? resolveDeclaredBsToUsd(dec_ef_bs, metricas.esperado_efectivo_bs, metricas.esperado_efectivo_bs_usd, tasa_bcv)
+      : 0;
+    const dec_ef = hasCashBreakdown
+      ? Number((dec_ef_div + dec_ef_bs_usd).toFixed(2))
+      : Number(dec_ef_div.toFixed(2));
+
     const dec_zelle = Math.max(0, Number(declarado_zelle) || 0);
-    const dec_pm = Math.max(0, Number(declarado_pagomovil) || 0);
-    const dec_punto = Math.max(0, Number(declarado_punto) || 0);
+
+    const expectedPmBs = Number((metricas.ventas_pagomovil_bs + metricas.abonos_pagomovil_bs).toFixed(2));
+    const expectedPmUsd = Number((metricas.ventas_pagomovil + metricas.abonos_pagomovil).toFixed(2));
+    const hasPmBs = declarado_pagomovil_bs !== undefined;
+    const dec_pm_bs = hasPmBs
+      ? Math.max(0, Number(declarado_pagomovil_bs) || 0)
+      : Number((Math.max(0, Number(declarado_pagomovil) || 0) * tasa_bcv).toFixed(2));
+    const dec_pm = hasPmBs
+      ? Number(resolveDeclaredBsToUsd(dec_pm_bs, expectedPmBs, expectedPmUsd, tasa_bcv).toFixed(2))
+      : Number(Math.max(0, Number(declarado_pagomovil) || 0).toFixed(2));
+
+    const expectedPuntoBs = Number((metricas.ventas_punto_bs + metricas.abonos_punto_bs).toFixed(2));
+    const expectedPuntoUsd = Number((metricas.ventas_punto + metricas.abonos_punto).toFixed(2));
+    const hasPuntoBs = declarado_punto_bs !== undefined;
+    const dec_punto_bs = hasPuntoBs
+      ? Math.max(0, Number(declarado_punto_bs) || 0)
+      : Number((Math.max(0, Number(declarado_punto) || 0) * tasa_bcv).toFixed(2));
+    const dec_punto = hasPuntoBs
+      ? Number(resolveDeclaredBsToUsd(dec_punto_bs, expectedPuntoBs, expectedPuntoUsd, tasa_bcv).toFixed(2))
+      : Number(Math.max(0, Number(declarado_punto) || 0).toFixed(2));
+
     const total_dec = Number((dec_ef + dec_zelle + dec_pm + dec_punto).toFixed(2));
 
     const dif_efectivo = Number((dec_ef - metricas.total_esperado_efectivo).toFixed(2));
@@ -2736,18 +2803,27 @@ app.post('/api/cajas/cerrar', (req, res) => {
         total_ventas = ?,
         ventas_pagomovil_bs = ?,
         ventas_punto_bs = ?,
+        ventas_efectivo_bs = ?,
         total_ventas_bs = ?,
         abonos_efectivo = ?,
         abonos_zelle = ?,
         abonos_pagomovil = ?,
         abonos_punto = ?,
         total_abonos = ?,
+        abonos_pagomovil_bs = ?,
+        abonos_punto_bs = ?,
+        abonos_efectivo_bs = ?,
+        total_abonos_bs = ?,
         total_esperado_efectivo = ?,
         total_esperado_general = ?,
         declarado_efectivo = ?,
+        declarado_efectivo_bs = ?,
+        declarado_efectivo_divisas = ?,
         declarado_zelle = ?,
         declarado_pagomovil = ?,
+        declarado_pagomovil_bs = ?,
         declarado_punto = ?,
+        declarado_punto_bs = ?,
         total_declarado = ?,
         diferencia_efectivo = ?,
         diferencia_general = ?,
@@ -2768,18 +2844,27 @@ app.post('/api/cajas/cerrar', (req, res) => {
       metricas.total_ventas,
       metricas.ventas_pagomovil_bs,
       metricas.ventas_punto_bs,
+      metricas.ventas_efectivo_bs,
       metricas.total_ventas_bs,
       metricas.abonos_efectivo,
       metricas.abonos_zelle,
       metricas.abonos_pagomovil,
       metricas.abonos_punto,
       metricas.total_abonos,
+      metricas.abonos_pagomovil_bs,
+      metricas.abonos_punto_bs,
+      metricas.abonos_efectivo_bs,
+      metricas.total_abonos_bs,
       metricas.total_esperado_efectivo,
       metricas.total_esperado_general,
       dec_ef,
+      Number(dec_ef_bs.toFixed(2)),
+      Number(dec_ef_div.toFixed(2)),
       dec_zelle,
       dec_pm,
+      Number(dec_pm_bs.toFixed(2)),
       dec_punto,
+      Number(dec_punto_bs.toFixed(2)),
       total_dec,
       dif_efectivo,
       dif_general,

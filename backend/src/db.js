@@ -356,18 +356,27 @@ export function initDatabase() {
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_ventas REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN ventas_pagomovil_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN ventas_punto_bs REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN ventas_efectivo_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_ventas_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_efectivo REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_zelle REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_pagomovil REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_punto REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_abonos REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_pagomovil_bs REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_punto_bs REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN abonos_efectivo_bs REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_abonos_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_esperado_efectivo REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_esperado_general REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_efectivo REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_efectivo_bs REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_efectivo_divisas REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_zelle REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_pagomovil REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_pagomovil_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_punto REAL DEFAULT 0.0"); } catch(e){}
+  try { db.exec("ALTER TABLE cash_registers ADD COLUMN declarado_punto_bs REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN total_declarado REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN diferencia_efectivo REAL DEFAULT 0.0"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN diferencia_general REAL DEFAULT 0.0"); } catch(e){}
