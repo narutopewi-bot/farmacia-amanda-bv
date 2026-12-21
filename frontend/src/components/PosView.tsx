@@ -17,6 +17,7 @@ import {
   getPaymentMethodDisplay
 } from '../utils/fiscalPayments';
 import { formatVeDateTime } from '../utils/veDate';
+import { computeCajaClosingSummary, resolveDeclaredBsToUsd } from '../utils/cashClosing';
 
 interface ExtraFiscalPaymentLine {
   code: string;
@@ -326,23 +327,48 @@ export const PosView: React.FC<PosViewProps> = ({
   const [posOpenEmpleadoId, setPosOpenEmpleadoId] = useState<number>(1);
   const [posOpenNotes, setPosOpenNotes] = useState('');
 
-  // Form states for Cierre de Caja in POS
-  const [posCloseDecEfectivo, setPosCloseDecEfectivo] = useState('');
+  // Form states for Cierre de Caja in POS (en Bs. y $ USD reales)
+  const [posCloseDecEfectivoBs, setPosCloseDecEfectivoBs] = useState('');
+  const [posCloseDecEfectivoDivisas, setPosCloseDecEfectivoDivisas] = useState('');
   const [posCloseDecZelle, setPosCloseDecZelle] = useState('0.00');
-  const [posCloseDecPagoMovil, setPosCloseDecPagoMovil] = useState('0.00');
-  const [posCloseDecPunto, setPosCloseDecPunto] = useState('0.00');
+  const [posCloseDecPagoMovilBs, setPosCloseDecPagoMovilBs] = useState('0.00');
+  const [posCloseDecPuntoBs, setPosCloseDecPuntoBs] = useState('0.00');
   const [posCloseNotes, setPosCloseNotes] = useState('');
 
   const currentActiveCaja = useMemo(() => {
     return cajasAbiertas.find(c => c.id === selectedCajaId) || null;
   }, [cajasAbiertas, selectedCajaId]);
 
-  const expectedEfectivoPos = useMemo(() => {
-    if (!currentActiveCaja) return 0;
-    return (currentActiveCaja.monto_apertura_usd || 0) + (currentActiveCaja.ventas_efectivo || 0) + (currentActiveCaja.abonos_efectivo || 0);
-  }, [currentActiveCaja]);
+  const posClosingSummary = useMemo(
+    () => computeCajaClosingSummary(currentActiveCaja, settings?.exchange_rate || currentActiveCaja?.tasa_bcv_apertura || 1),
+    [currentActiveCaja, settings?.exchange_rate]
+  );
 
-  const difCierrePos = (parseFloat(posCloseDecEfectivo) || 0) - expectedEfectivoPos;
+  const expectedEfectivoPos = posClosingSummary.esperadoEfTotalUsd;
+  const posCashTouched = posCloseDecEfectivoBs !== '' || posCloseDecEfectivoDivisas !== '';
+  const posDecEfBsNum = Math.max(0, parseFloat(posCloseDecEfectivoBs) || 0);
+  const posDecEfDivNum = Math.max(0, parseFloat(posCloseDecEfectivoDivisas) || 0);
+  const posDecEfBsUsdEquiv = resolveDeclaredBsToUsd(
+    posDecEfBsNum,
+    posClosingSummary.esperadoEfBs,
+    posClosingSummary.esperadoEfBsUsd,
+    posClosingSummary.rate
+  );
+  const posTotalDecEfectivoUsd = Number((posDecEfDivNum + posDecEfBsUsdEquiv).toFixed(2));
+  const posDecPmUsdEquiv = Number(resolveDeclaredBsToUsd(
+    Math.max(0, parseFloat(posCloseDecPagoMovilBs) || 0),
+    posClosingSummary.esperadoPmBs,
+    posClosingSummary.esperadoPmUsd,
+    posClosingSummary.rate
+  ).toFixed(2));
+  const posDecPuntoUsdEquiv = Number(resolveDeclaredBsToUsd(
+    Math.max(0, parseFloat(posCloseDecPuntoBs) || 0),
+    posClosingSummary.esperadoPuntoBs,
+    posClosingSummary.esperadoPuntoUsd,
+    posClosingSummary.rate
+  ).toFixed(2));
+  const difCierrePos = !posCashTouched ? 0 : Number((posTotalDecEfectivoUsd - expectedEfectivoPos).toFixed(2));
+  const difCierrePosBs = Number((difCierrePos * posClosingSummary.rate).toFixed(2));
 
   const showPosNotification = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     setPosToast({ text, type });
@@ -598,10 +624,12 @@ export const PosView: React.FC<PosViewProps> = ({
   };
 
   const handleOpenPosCerrar = (caja: Caja) => {
-    setPosCloseDecEfectivo('');
-    setPosCloseDecZelle(caja.ventas_zelle.toFixed(2));
-    setPosCloseDecPagoMovil(caja.ventas_pagomovil.toFixed(2));
-    setPosCloseDecPunto(caja.ventas_punto.toFixed(2));
+    const sum = computeCajaClosingSummary(caja, settings?.exchange_rate || caja.tasa_bcv_apertura || 1);
+    setPosCloseDecEfectivoBs('');
+    setPosCloseDecEfectivoDivisas('');
+    setPosCloseDecZelle(sum.esperadoZelleUsd.toFixed(2));
+    setPosCloseDecPagoMovilBs(sum.esperadoPmBs.toFixed(2));
+    setPosCloseDecPuntoBs(sum.esperadoPuntoBs.toFixed(2));
     setPosCloseNotes('');
     setShowPosCloseModal(true);
   };
@@ -662,10 +690,14 @@ export const PosView: React.FC<PosViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           caja_id: currentActiveCaja.id,
-          declarado_efectivo: parseFloat(posCloseDecEfectivo) || 0,
+          declarado_efectivo_bs: posDecEfBsNum,
+          declarado_efectivo_divisas: posDecEfDivNum,
+          declarado_efectivo: posTotalDecEfectivoUsd,
           declarado_zelle: parseFloat(posCloseDecZelle) || 0,
-          declarado_pagomovil: parseFloat(posCloseDecPagoMovil) || 0,
-          declarado_punto: parseFloat(posCloseDecPunto) || 0,
+          declarado_pagomovil_bs: Math.max(0, parseFloat(posCloseDecPagoMovilBs) || 0),
+          declarado_pagomovil: posDecPmUsdEquiv,
+          declarado_punto_bs: Math.max(0, parseFloat(posCloseDecPuntoBs) || 0),
+          declarado_punto: posDecPuntoUsdEquiv,
           observaciones: posCloseNotes,
           usuario_cierre_id: currentActiveCaja.usuario_apertura_id,
           usuario_cierre_nombre: currentActiveCaja.usuario_apertura_nombre
@@ -2814,46 +2846,93 @@ export const PosView: React.FC<PosViewProps> = ({
                     <p className="text-xs font-black font-mono text-white">${currentActiveCaja.monto_apertura_usd.toFixed(2)}</p>
                   </div>
                   <div className="p-2 bg-slate-900/60 rounded-xl border border-slate-800">
-                    <p className="text-[10px] text-slate-400">Ventas Efectivo</p>
-                    <p className="text-xs font-black font-mono text-emerald-400">${currentActiveCaja.ventas_efectivo.toFixed(2)}</p>
+                    <p className="text-[10px] text-slate-400">Efectivo Cobrado (Bs.)</p>
+                    <p className="text-xs font-black font-mono text-amber-400">
+                      Bs. {posClosingSummary.esperadoEfBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </p>
                   </div>
                   <div className="p-2 bg-slate-900/60 rounded-xl border border-slate-800">
-                    <p className="text-[10px] text-slate-400">Ventas Electrónicas</p>
+                    <p className="text-[10px] text-slate-400">Electrónico (Bs.)</p>
                     <p className="text-xs font-black font-mono text-blue-400">
-                      ${(currentActiveCaja.ventas_zelle + currentActiveCaja.ventas_pagomovil + currentActiveCaja.ventas_punto).toFixed(2)}
+                      Bs. {(posClosingSummary.esperadoPmBs + posClosingSummary.esperadoPuntoBs).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </p>
                   </div>
                   <div className="p-2 bg-emerald-950/40 rounded-xl border border-emerald-800/50">
-                    <p className="text-[10px] text-emerald-300 font-bold">Total Esperado Gaveta</p>
+                    <p className="text-[10px] text-emerald-300 font-bold">Total Gaveta ($ / Bs.)</p>
                     <p className="text-xs font-black font-mono text-emerald-300">
                       ${expectedEfectivoPos.toFixed(2)}
+                    </p>
+                    <p className="text-[10px] font-mono text-slate-400">
+                      Divisas Gaveta: ${posClosingSummary.esperadoEfDivisas.toFixed(2)}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Declarar Efectivo Físico Contado */}
-              <div>
-                <label className="block font-bold text-slate-200 uppercase tracking-wider mb-1.5">
-                  1. Efectivo Contado Físicamente en Gaveta (USD $):
-                </label>
-                <div className="relative">
-                  <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={posCloseDecEfectivo}
-                    onChange={(e) => setPosCloseDecEfectivo(e.target.value)}
-                    placeholder="Monto contado por el cajero..."
-                    className="w-full pl-8 pr-3 py-2.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-black text-sm focus:outline-none focus:border-emerald-500"
-                  />
+              {/* 1. Declarar Efectivo Físico Contado en Bolívares y Divisas por separado */}
+              <div className="p-3 bg-[#0f172a] border border-slate-800 rounded-2xl space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-200 uppercase tracking-wider">
+                    1. Conteo Físico en Gaveta (Bs. y $ USD):
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-emerald-400">
+                    Combinado: ${posTotalDecEfectivoUsd.toFixed(2)} USD
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="font-bold text-amber-300 text-[11px] uppercase">Efectivo Contado (Bs.)</label>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Esp.: Bs. {posClosingSummary.esperadoEfBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-amber-400 font-bold text-xs">Bs.</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={posCloseDecEfectivoBs}
+                        onChange={(e) => setPosCloseDecEfectivoBs(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-10 pr-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-amber-300 font-mono font-black text-sm focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                      Equivale a: <strong className="text-slate-200">${posDecEfBsUsdEquiv.toFixed(2)} USD</strong> (Tasa Bs. {posClosingSummary.rate.toFixed(2)})
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="font-bold text-emerald-300 text-[11px] uppercase">Efectivo Divisas ($ USD)</label>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        Esp.: ${posClosingSummary.esperadoEfDivisas.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <DollarSign className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-emerald-400" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={posCloseDecEfectivoDivisas}
+                        onChange={(e) => setPosCloseDecEfectivoDivisas(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-8 pr-3 py-2 bg-[#070b14] border border-slate-700 rounded-xl text-emerald-400 font-mono font-black text-sm focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1 font-mono">
+                      Billetes físicos $ USD (incluye Fondo Inicial)
+                    </p>
+                  </div>
                 </div>
               </div>
 
               {/* Badge de Diferencia en tiempo real */}
-              <div className={`p-3 rounded-xl border flex items-center justify-between font-bold ${
-                posCloseDecEfectivo === ''
+              <div className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 font-bold ${
+                !posCashTouched
                   ? 'bg-slate-900/60 border-slate-800 text-slate-400'
                   : Math.abs(difCierrePos) < 0.01
                   ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
@@ -2863,47 +2942,61 @@ export const PosView: React.FC<PosViewProps> = ({
               }`}>
                 <span>Diferencia en Efectivo:</span>
                 <span className="font-mono font-black text-sm">
-                  {posCloseDecEfectivo === ''
+                  {!posCashTouched
                     ? 'Ingrese monto contado arriba'
                     : Math.abs(difCierrePos) < 0.01
-                    ? '✔ CUADRE EXACTO ($0.00)'
+                    ? '✔ CUADRE EXACTO ($0.00 / Bs. 0,00)'
                     : difCierrePos > 0
-                    ? `SOBRANTE: +$${difCierrePos.toFixed(2)}`
-                    : `FALTANTE: -$${Math.abs(difCierrePos).toFixed(2)}`}
+                    ? `SOBRANTE: +$${difCierrePos.toFixed(2)} (+Bs. ${Math.abs(difCierrePosBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })})`
+                    : `FALTANTE: -$${Math.abs(difCierrePos).toFixed(2)} (-Bs. ${Math.abs(difCierrePosBs).toLocaleString('es-VE', { minimumFractionDigits: 2 })})`}
                 </span>
               </div>
 
-              {/* Balances electrónicos */}
-              <div className="grid grid-cols-3 gap-2.5">
+              {/* Balances electrónicos en su moneda real */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Zelle ($)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={posCloseDecZelle}
-                    onChange={(e) => setPosCloseDecZelle(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
-                  />
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Zelle ($ USD)</label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-400 font-bold text-[11px]">$</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={posCloseDecZelle}
+                      onChange={(e) => setPosCloseDecZelle(e.target.value)}
+                      className="w-full pl-6 pr-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Pago Móvil ($ eq)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={posCloseDecPagoMovil}
-                    onChange={(e) => setPosCloseDecPagoMovil(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
-                  />
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Pago Móvil / Transf (Bs.)</label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sky-400 font-bold text-[10px]">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={posCloseDecPagoMovilBs}
+                      onChange={(e) => setPosCloseDecPagoMovilBs(e.target.value)}
+                      className="w-full pl-8 pr-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 block mt-0.5">≈ ${posDecPmUsdEquiv.toFixed(2)} USD</span>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Punto de Venta ($ eq)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={posCloseDecPunto}
-                    onChange={(e) => setPosCloseDecPunto(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
-                  />
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1">Punto / Biopago (Bs.)</label>
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-amber-400 font-bold text-[10px]">Bs.</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={posCloseDecPuntoBs}
+                      onChange={(e) => setPosCloseDecPuntoBs(e.target.value)}
+                      className="w-full pl-8 pr-2.5 py-1.5 bg-[#0f172a] border border-slate-700 rounded-xl text-white font-mono font-bold"
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 block mt-0.5">≈ ${posDecPuntoUsdEquiv.toFixed(2)} USD</span>
                 </div>
               </div>
 
@@ -2932,7 +3025,7 @@ export const PosView: React.FC<PosViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={posActionLoading || posCloseDecEfectivo === ''}
+                  disabled={posActionLoading || !posCashTouched}
                   className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-xl shadow-lg shadow-rose-950/50 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Lock className="w-4 h-4" />
@@ -3220,8 +3313,8 @@ export const PosView: React.FC<PosViewProps> = ({
               className="p-4 bg-white text-black rounded-xl border border-slate-300 text-xs font-mono space-y-3 shadow-inner"
             >
               <div className="text-center border-b border-dashed border-slate-400 pb-2">
-                <h4 className="font-black text-sm uppercase">EXPENDIO DE MEDICINAS AMANDA B&V C.A.</h4>
-                <p className="text-[10px] text-slate-700">RIF: J-40192841-0 &bull; SICM: 50530</p>
+                <h4 className="font-black text-sm uppercase">{settings?.pharmacy_name || 'EXPENDIO DE MEDICINAS AMANDA B&V C.A.'}</h4>
+                <p className="text-[10px] text-slate-700">RIF: {settings?.rif || 'J-503951060'} &bull; {settings?.sanitary_license || 'SICM: 50530'}</p>
                 <p className="font-bold mt-1 text-[11px] text-slate-900">CORTE Y CIERRE DE CAJA</p>
                 <p className="text-[10px] text-slate-600">{cajaTicket.fecha_cierre || 'En curso'}</p>
               </div>
@@ -3253,6 +3346,24 @@ export const PosView: React.FC<PosViewProps> = ({
               <div className="space-y-1 text-[11px]">
                 <div className="flex justify-between font-bold"><span>Total Esperado Efectivo:</span><strong>${cajaTicket.total_esperado_efectivo.toFixed(2)}</strong></div>
                 <div className="flex justify-between font-bold"><span>Efectivo Declarado:</span><strong>${cajaTicket.declarado_efectivo.toFixed(2)}</strong></div>
+                {((cajaTicket.declarado_efectivo_bs || 0) > 0 || (cajaTicket.declarado_efectivo_divisas || 0) > 0) && (
+                  <div className="flex justify-between text-[10px] text-slate-700 pl-2">
+                    <span>• Conteo Gaveta:</span>
+                    <span>Bs. {(cajaTicket.declarado_efectivo_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} + ${(cajaTicket.declarado_efectivo_divisas || 0).toFixed(2)} USD</span>
+                  </div>
+                )}
+                {(cajaTicket.declarado_punto_bs || 0) > 0 && (
+                  <div className="flex justify-between text-[10px] text-slate-700">
+                    <span>Punto / Biopago Decl.:</span>
+                    <span>Bs. {(cajaTicket.declarado_punto_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} (${cajaTicket.declarado_punto.toFixed(2)})</span>
+                  </div>
+                )}
+                {(cajaTicket.declarado_pagomovil_bs || 0) > 0 && (
+                  <div className="flex justify-between text-[10px] text-slate-700">
+                    <span>Pago Móvil Decl.:</span>
+                    <span>Bs. {(cajaTicket.declarado_pagomovil_bs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2 })} (${cajaTicket.declarado_pagomovil.toFixed(2)})</span>
+                  </div>
+                )}
                 <div className={`flex justify-between text-xs font-black pt-1 border-t border-slate-400 ${
                   cajaTicket.diferencia_efectivo === 0 ? 'text-slate-900' :
                   cajaTicket.diferencia_efectivo > 0 ? 'text-emerald-800' : 'text-rose-800'

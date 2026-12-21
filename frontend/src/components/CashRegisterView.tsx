@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { Employee } from '../types';
 import { FISCAL_PAYMENT_METHODS } from '../utils/fiscalPayments';
+import { computeCajaClosingSummary, resolveDeclaredBsToUsd } from '../utils/cashClosing';
 
 export interface CajaMetodoDetalle {
   group_key: string;
@@ -488,22 +489,14 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   };
 
   // Cierre helpers
-  const resolveBsToUsdFrontend = (declaredBs: number, expectedBs: number, expectedBsUsd: number, rate: number) => {
-    const safeRate = rate > 0 ? rate : 1;
-    if (expectedBs > 0) {
-      if (Math.abs(declaredBs - expectedBs) < 0.01) return expectedBsUsd;
-      return Math.max(0, expectedBsUsd + (declaredBs - expectedBs) / safeRate);
-    }
-    return Math.max(0, declaredBs / safeRate);
-  };
-
   const handleOpenModalCerrar = (caja: Caja) => {
+    const sum = computeCajaClosingSummary(caja, estadoGlobal.tasa_bcv || caja.tasa_bcv_apertura || 1);
     setCajaACerrar(caja);
     setDecEfectivoBs('');
     setDecEfectivoDivisas('');
-    setDecZelle(((caja.ventas_zelle || 0) + (caja.abonos_zelle || 0)).toFixed(2));
-    setDecPagoMovilBs(((caja.ventas_pagomovil_bs || 0) + (caja.abonos_pagomovil_bs || 0)).toFixed(2));
-    setDecPuntoBs(((caja.ventas_punto_bs || 0) + (caja.abonos_punto_bs || 0)).toFixed(2));
+    setDecZelle(sum.esperadoZelleUsd.toFixed(2));
+    setDecPagoMovilBs(sum.esperadoPmBs.toFixed(2));
+    setDecPuntoBs(sum.esperadoPuntoBs.toFixed(2));
     setObsCierre('');
     setShowCloseModal(true);
   };
@@ -596,25 +589,24 @@ export const CashRegisterView: React.FC<CashRegisterViewProps> = ({ employees })
   const consolidatedMethods = useMemo(() => buildUsedPaymentMethods(abiertas), [abiertas]);
 
   // Cálculos dinámicos en Modal de Cierre (en Bs. y $ USD combinados)
-  const tasaCierreModal = estadoGlobal.tasa_bcv || cajaACerrar?.tasa_bcv_apertura || 1;
-  const esperadoCierre = cajaACerrar ? cajaACerrar.total_esperado_efectivo : 0;
-  const esperadoEfBs = cajaACerrar ? (cajaACerrar.esperado_efectivo_bs ?? ((cajaACerrar.ventas_efectivo_bs || 0) + (cajaACerrar.abonos_efectivo_bs || 0))) : 0;
-  const esperadoEfBsUsd = cajaACerrar ? (cajaACerrar.esperado_efectivo_bs_usd ?? Number((esperadoEfBs / tasaCierreModal).toFixed(2))) : 0;
-  const esperadoEfDivisas = cajaACerrar ? (cajaACerrar.esperado_efectivo_divisas ?? Number(Math.max(0, esperadoCierre - esperadoEfBsUsd).toFixed(2))) : 0;
+  const closingSummary = useMemo(
+    () => computeCajaClosingSummary(cajaACerrar, estadoGlobal.tasa_bcv || cajaACerrar?.tasa_bcv_apertura || 1),
+    [cajaACerrar, estadoGlobal.tasa_bcv]
+  );
+  const tasaCierreModal = closingSummary.rate;
+  const esperadoCierre = closingSummary.esperadoEfTotalUsd;
+  const esperadoEfBs = closingSummary.esperadoEfBs;
+  const esperadoEfBsUsd = closingSummary.esperadoEfBsUsd;
+  const esperadoEfDivisas = closingSummary.esperadoEfDivisas;
 
   const cashTouched = decEfectivoBs !== '' || decEfectivoDivisas !== '';
   const decEfBsNum = Math.max(0, parseFloat(decEfectivoBs) || 0);
   const decEfDivNum = Math.max(0, parseFloat(decEfectivoDivisas) || 0);
-  const decEfBsUsdEquiv = resolveBsToUsdFrontend(decEfBsNum, esperadoEfBs, esperadoEfBsUsd, tasaCierreModal);
+  const decEfBsUsdEquiv = resolveDeclaredBsToUsd(decEfBsNum, esperadoEfBs, esperadoEfBsUsd, tasaCierreModal);
   const totalDeclaradoEfectivoUsd = Number((decEfDivNum + decEfBsUsdEquiv).toFixed(2));
 
-  const esperadoPmBs = cajaACerrar ? Number(((cajaACerrar.ventas_pagomovil_bs || 0) + (cajaACerrar.abonos_pagomovil_bs || 0)).toFixed(2)) : 0;
-  const esperadoPmUsd = cajaACerrar ? Number(((cajaACerrar.ventas_pagomovil || 0) + (cajaACerrar.abonos_pagomovil || 0)).toFixed(2)) : 0;
-  const decPmUsdEquiv = Number(resolveBsToUsdFrontend(Math.max(0, parseFloat(decPagoMovilBs) || 0), esperadoPmBs, esperadoPmUsd, tasaCierreModal).toFixed(2));
-
-  const esperadoPuntoBs = cajaACerrar ? Number(((cajaACerrar.ventas_punto_bs || 0) + (cajaACerrar.abonos_punto_bs || 0)).toFixed(2)) : 0;
-  const esperadoPuntoUsd = cajaACerrar ? Number(((cajaACerrar.ventas_punto || 0) + (cajaACerrar.abonos_punto || 0)).toFixed(2)) : 0;
-  const decPuntoUsdEquiv = Number(resolveBsToUsdFrontend(Math.max(0, parseFloat(decPuntoBs) || 0), esperadoPuntoBs, esperadoPuntoUsd, tasaCierreModal).toFixed(2));
+  const decPmUsdEquiv = Number(resolveDeclaredBsToUsd(Math.max(0, parseFloat(decPagoMovilBs) || 0), closingSummary.esperadoPmBs, closingSummary.esperadoPmUsd, tasaCierreModal).toFixed(2));
+  const decPuntoUsdEquiv = Number(resolveDeclaredBsToUsd(Math.max(0, parseFloat(decPuntoBs) || 0), closingSummary.esperadoPuntoBs, closingSummary.esperadoPuntoUsd, tasaCierreModal).toFixed(2));
 
   const difCierre = !cashTouched ? 0 : Number((totalDeclaradoEfectivoUsd - esperadoCierre).toFixed(2));
   const difCierreBs = Number((difCierre * tasaCierreModal).toFixed(2));
