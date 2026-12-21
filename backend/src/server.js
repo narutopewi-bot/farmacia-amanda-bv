@@ -1,6 +1,5 @@
 import express from 'express';
 import http from 'http';
-import https from 'https';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import path from 'path';
@@ -10,6 +9,7 @@ import { db, initDatabase, clearTestData } from './db.js';
 import { executeFiscalInvoice, executeReportX, executeReportZ, executeOpenDrawer, testFiscalPrinter, getAvailableComPorts, getFiscalBridgeStatus } from './fiscalService.js';
 import { FISCAL_PAYMENT_METHODS, CASH_DRAWER_METHODS, classifyPaymentMethod, isCashDrawerMethod, getCanonicalPaymentGroup } from './fiscalPayments.js';
 import { VE_TIMEZONE, getVeDateStr, getVeMonthBounds, toUtcIso, veDateSql, veDaySql } from './veTime.js';
+import { fetchBcvRateOnline, startBcvScheduler } from './bcvService.js';
 import {
   hashPin,
   verifyPin,
@@ -521,61 +521,9 @@ app.post('/api/sales/:id/void', (req, res) => {
 });
 
 // =========================================================================
-// SERVICIO DE SINCRONIZACIÓN AUTOMÁTICA DE TASA OFICIAL BCV
+// SERVICIO DE SINCRONIZACIÓN AUTOMÁTICA DE TASA OFICIAL BCV (Estilo Guardián)
+// Prioridad: bcv.org.ve directo + api-bcv-pi (Fecha Valor más reciente) -> DolarAPI
 // =========================================================================
-async function fetchBcvRateOnline() {
-  // Estrategia 1: DolarAPI (Servicio CDN de alta disponibilidad con réplica del BCV)
-  try {
-    const res = await fetch('https://ve.dolarapi.com/v1/dolares/oficial', { signal: AbortSignal.timeout(6000) });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.promedio && Number(data.promedio) > 0) {
-        return {
-          rate: Number(Number(data.promedio).toFixed(2)),
-          exact_rate: Number(data.promedio),
-          source: 'DolarAPI (BCV Oficial)',
-          date: data.fechaActualizacion || new Date().toISOString()
-        };
-      }
-    }
-  } catch (err) {
-    console.warn('[BCV Sync] DolarAPI no disponible, intentando scraping directo:', err.message);
-  }
-
-  // Estrategia 2: Conexión y Scraping Directo al Portal Oficial del BCV (bcv.org.ve)
-  try {
-    const bcvDirect = await new Promise((resolve) => {
-      const req = https.get('https://www.bcv.org.ve/', { rejectUnauthorized: false, timeout: 8000 }, (res) => {
-        let html = '';
-        res.on('data', chunk => html += chunk);
-        res.on('end', () => {
-          const m = html.match(/id=["']dolar["'][\s\S]*?<strong[^>]*>\s*([\d,\.]+)\s*<\/strong>/i);
-          const dateM = html.match(/class=["']date-display-single["'][^>]*>([^<]+)<\/span>/i);
-          if (m) {
-            const raw = parseFloat(m[1].trim().replace(/\./g, '').replace(',', '.'));
-            resolve({
-              rate: Number(raw.toFixed(2)),
-              exact_rate: raw,
-              source: 'BCV Oficial Directo (bcv.org.ve)',
-              date: dateM ? dateM[1].trim() : new Date().toISOString()
-            });
-          } else {
-            resolve(null);
-          }
-        });
-      });
-      req.on('error', () => resolve(null));
-      req.on('timeout', () => { req.destroy(); resolve(null); });
-    });
-
-    if (bcvDirect) return bcvDirect;
-  } catch (err) {
-    console.warn('[BCV Sync] Scraping directo BCV no disponible:', err.message);
-  }
-
-  return null;
-}
-
 async function syncBcvExchangeRate(force = false) {
   try {
     const currentSettings = db.prepare('SELECT * FROM settings WHERE id = 1').get();
@@ -588,7 +536,23 @@ async function syncBcvExchangeRate(force = false) {
       return { success: false, reason: 'rate_fetch_failed' };
     }
 
-    // Actualizar base de datos con la tasa oficial BCV
+    const rateChanged = !currentSettings || Number(currentSettings.exchange_rate) !== Number(bcvInfo.rate);
+    const metaChanged = !currentSettings || currentSettings.bcv_last_updated !== bcvInfo.date || currentSettings.bcv_source !== bcvInfo.source;
+
+    if (!force && !rateChanged && !metaChanged) {
+      return {
+        success: true,
+        unchanged: true,
+        rate: bcvInfo.rate,
+        exact_rate: bcvInfo.exact_rate,
+        date: bcvInfo.date,
+        value_date: bcvInfo.value_date,
+        source: bcvInfo.source,
+        settings: currentSettings
+      };
+    }
+
+    // Actualizar base de datos con la tasa oficial BCV (incluyendo fecha valor del lunes publicada los viernes)
     db.prepare(`
       UPDATE settings SET
         exchange_rate = ?,
@@ -606,6 +570,7 @@ async function syncBcvExchangeRate(force = false) {
       rate: bcvInfo.rate,
       exact_rate: bcvInfo.exact_rate,
       date: bcvInfo.date,
+      value_date: bcvInfo.value_date,
       source: bcvInfo.source,
       settings: updated
     };
@@ -638,15 +603,8 @@ app.get('/api/bcv/rate', async (req, res) => {
   }
 });
 
-// Sincronización automática de tasa BCV al iniciar el servidor (después de 3 segundos)
-setTimeout(() => {
-  syncBcvExchangeRate(false);
-}, 3000);
-
-// Intervalo de sincronización periódica cada 30 minutos
-setInterval(() => {
-  syncBcvExchangeRate(false);
-}, 30 * 60 * 1000);
+// Planificador oficial en America/Caracas: crons Guardián (08:00 AM, 18:00/19:00 L-V) + ventana vespertina cada 5 min (16:30-19:30 L-V)
+startBcvScheduler(syncBcvExchangeRate);
 
 // Socket.io connection con verificación de sesión para sala privada 'staff'
 io.use((socket, next) => {
