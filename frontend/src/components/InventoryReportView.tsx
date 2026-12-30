@@ -6,6 +6,7 @@ import {
   ArrowUpRight, AlertCircle, ShieldAlert, Sparkles,
   BarChart3, ArrowDownRight, Warehouse
 } from 'lucide-react';
+import { printExecutiveReport, PrintReportDocumentOptions } from '../utils/printReport';
 
 const getVeTodayStr = (offsetDays = 0): string => {
   const dt = new Date(Date.now() + offsetDays * 86400000);
@@ -180,6 +181,7 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
   const [data, setData] = useState<InventoryReportData | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showPrintMenu, setShowPrintMenu] = useState(false);
   const [activeTab, setActiveTab] = useState<
     'OVERVIEW' | 'DAILY_SALES' | 'SALES_CATEGORIES' | 'SALES_BATCHES' | 'LOW_STOCK' | 'TOP_SELLERS' | 'DEAD_STOCK' | 'CATEGORIES' | 'EXPIRIES'
   >('OVERVIEW');
@@ -187,6 +189,25 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
   const [startDate, setStartDate] = useState<string>(() => getVeTodayStr(0));
   const [endDate, setEndDate] = useState<string>(() => getVeTodayStr(0));
   const requestIdRef = useRef(0);
+  const printMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showPrintMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setShowPrintMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowPrintMenu(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [showPrintMenu]);
 
   const fetchInventoryReport = async (from = startDate, to = endDate, signal?: AbortSignal) => {
     const reqId = ++requestIdRef.current;
@@ -310,6 +331,422 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
     (b.category && b.category.toLowerCase().includes(term))
   );
 
+  type ReportTab = typeof activeTab;
+
+  const handlePrintReport = (targetTab: ReportTab = activeTab) => {
+    setShowPrintMenu(false);
+    const rangeLabel = `${displayStartDate} al ${displayEndDate}`;
+    const baseOpts: Omit<PrintReportDocumentOptions, 'title' | 'sections'> = {
+      dateRangeLabel: rangeLabel,
+      bcvRate,
+      filterNote: term || undefined
+    };
+
+    if (targetTab === 'DAILY_SALES') {
+      const totUnits = filteredSalesByProduct.reduce((a, x) => a + x.units_sold, 0);
+      const totRevUsd = filteredSalesByProduct.reduce((a, x) => a + x.revenue_usd, 0);
+      const totRevBs = filteredSalesByProduct.reduce((a, x) => a + x.revenue_bs, 0);
+      const totCostUsd = filteredSalesByProduct.reduce((a, x) => a + x.cost_usd, 0);
+      const totProfitUsd = totRevUsd - totCostUsd;
+      const avgMargin = totRevUsd > 0 ? (totProfitUsd / totRevUsd) * 100 : 0;
+
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Ventas Diarias por Artículo',
+        subtitle: 'Detalle exacto de artículos vendidos (excluyendo facturas anuladas)',
+        orientation: 'landscape',
+        sections: [{
+          title: `Artículos Vendidos (${fmtInt(filteredSalesByProduct.length)})`,
+          kpis: [
+            { label: 'Unidades Vendidas', value: fmtInt(totUnits), sub: `${fmtInt(summary.period_invoices_count)} facturas`, accent: 'blue' },
+            { label: 'Total Vendido (USD)', value: fmtUsd(totRevUsd), sub: fmtBs(totRevBs), accent: 'emerald' },
+            { label: 'Costo Vendido (USD)', value: fmtUsd(totCostUsd), accent: 'amber' },
+            { label: 'Ganancia / Margen', value: fmtUsd(totProfitUsd), sub: `Margen: ${fmtPct(avgMargin)}`, accent: 'purple' }
+          ],
+          columns: [
+            { label: 'Código', mono: true, width: '11%' },
+            { label: 'Artículo', bold: true, width: '25%' },
+            { label: 'Categoría', width: '12%' },
+            { label: 'Cant.', align: 'center', mono: true, bold: true, width: '6%' },
+            { label: 'Fact.', align: 'center', mono: true, width: '5%' },
+            { label: 'Venta ($)', align: 'right', mono: true, bold: true, width: '8%' },
+            { label: 'Venta (Bs.)', align: 'right', mono: true, width: '10%' },
+            { label: 'Costo ($)', align: 'right', mono: true, width: '7%' },
+            { label: 'Ganancia', align: 'right', mono: true, width: '7%' },
+            { label: 'Margen', align: 'right', mono: true, width: '5%' },
+            { label: 'Stock', align: 'center', mono: true, width: '4%' }
+          ],
+          rows: filteredSalesByProduct.map((i) => [
+            i.code,
+            i.name,
+            i.category || 'General',
+            fmtInt(i.units_sold),
+            fmtInt(i.invoices_count),
+            fmtUsd(i.revenue_usd),
+            fmtBs(i.revenue_bs),
+            fmtUsd(i.cost_usd),
+            fmtUsd(i.profit_usd),
+            fmtPct(i.margin_pct),
+            fmtInt(i.current_stock)
+          ]),
+          footerRow: ['TOTALES', `${fmtInt(filteredSalesByProduct.length)} artículos`, '', fmtInt(totUnits), '', fmtUsd(totRevUsd), fmtBs(totRevBs), fmtUsd(totCostUsd), fmtUsd(totProfitUsd), fmtPct(avgMargin), ''],
+          emptyText: `No hay artículos vendidos entre ${displayStartDate} y ${displayEndDate}.`
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'SALES_CATEGORIES') {
+      const totUnits = filteredSalesByCategory.reduce((a, x) => a + x.units_sold, 0);
+      const totRevUsd = filteredSalesByCategory.reduce((a, x) => a + x.revenue_usd, 0);
+      const totRevBs = filteredSalesByCategory.reduce((a, x) => a + x.revenue_bs, 0);
+      const totCostUsd = filteredSalesByCategory.reduce((a, x) => a + x.cost_usd, 0);
+      const totProfitUsd = totRevUsd - totCostUsd;
+      const avgMargin = totRevUsd > 0 ? (totProfitUsd / totRevUsd) * 100 : 0;
+
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Ventas por Categoría',
+        subtitle: 'Desempeño comercial agrupado por línea farmacéutica',
+        orientation: 'portrait',
+        sections: [{
+          title: `Categorías con Ventas (${fmtInt(filteredSalesByCategory.length)})`,
+          kpis: [
+            { label: 'Unidades Vendidas', value: fmtInt(totUnits), accent: 'blue' },
+            { label: 'Total Vendido', value: fmtUsd(totRevUsd), sub: fmtBs(totRevBs), accent: 'emerald' },
+            { label: 'Costo Vendido', value: fmtUsd(totCostUsd), accent: 'amber' },
+            { label: 'Ganancia / Margen', value: fmtUsd(totProfitUsd), sub: fmtPct(avgMargin), accent: 'purple' }
+          ],
+          columns: [
+            { label: 'Categoría', bold: true },
+            { label: 'Artículos', align: 'center', mono: true },
+            { label: 'Unid. Vend.', align: 'center', mono: true, bold: true },
+            { label: 'Venta ($)', align: 'right', mono: true, bold: true },
+            { label: 'Venta (Bs.)', align: 'right', mono: true },
+            { label: 'Costo ($)', align: 'right', mono: true },
+            { label: 'Ganancia ($)', align: 'right', mono: true },
+            { label: 'Margen', align: 'right', mono: true }
+          ],
+          rows: filteredSalesByCategory.map((c) => [
+            c.category,
+            fmtInt(c.products_count),
+            fmtInt(c.units_sold),
+            fmtUsd(c.revenue_usd),
+            fmtBs(c.revenue_bs),
+            fmtUsd(c.cost_usd),
+            fmtUsd(c.profit_usd),
+            fmtPct(c.margin_pct)
+          ]),
+          footerRow: ['TOTALES', '', fmtInt(totUnits), fmtUsd(totRevUsd), fmtBs(totRevBs), fmtUsd(totCostUsd), fmtUsd(totProfitUsd), fmtPct(avgMargin)],
+          emptyText: `No hay ventas por categoría entre ${displayStartDate} y ${displayEndDate}.`
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'SALES_BATCHES') {
+      const totUnits = filteredSalesByBatch.reduce((a, x) => a + x.units_sold, 0);
+      const totRevUsd = filteredSalesByBatch.reduce((a, x) => a + x.revenue_usd, 0);
+      const totRevBs = filteredSalesByBatch.reduce((a, x) => a + x.revenue_bs, 0);
+      const totCostUsd = filteredSalesByBatch.reduce((a, x) => a + x.cost_usd, 0);
+      const totProfitUsd = totRevUsd - totCostUsd;
+
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Ventas por Lote',
+        subtitle: 'Trazabilidad exacta de lotes y vencimientos vendidos en el período',
+        orientation: 'landscape',
+        sections: [{
+          title: `Lotes Vendidos (${fmtInt(filteredSalesByBatch.length)})`,
+          kpis: [
+            { label: 'Lotes Movidos', value: fmtInt(filteredSalesByBatch.length), accent: 'amber' },
+            { label: 'Unidades Vendidas', value: fmtInt(totUnits), accent: 'blue' },
+            { label: 'Total Vendido', value: fmtUsd(totRevUsd), sub: fmtBs(totRevBs), accent: 'emerald' },
+            { label: 'Ganancia Estimada', value: fmtUsd(totProfitUsd), accent: 'purple' }
+          ],
+          columns: [
+            { label: 'N° Lote', mono: true, bold: true, width: '11%' },
+            { label: 'Vencimiento', align: 'center', mono: true, width: '9%' },
+            { label: 'Código', mono: true, width: '11%' },
+            { label: 'Artículo', bold: true, width: '25%' },
+            { label: 'Vend.', align: 'center', mono: true, bold: true, width: '6%' },
+            { label: 'Venta ($)', align: 'right', mono: true, bold: true, width: '9%' },
+            { label: 'Venta (Bs.)', align: 'right', mono: true, width: '11%' },
+            { label: 'Costo Unit.', align: 'right', mono: true, width: '7%' },
+            { label: 'Ganancia', align: 'right', mono: true, width: '6%' },
+            { label: 'Restante', align: 'center', mono: true, width: '5%' }
+          ],
+          rows: filteredSalesByBatch.map((b) => [
+            b.batch_number,
+            b.expiry_date || '-',
+            b.product_code,
+            b.product_name,
+            fmtInt(b.units_sold),
+            fmtUsd(b.revenue_usd),
+            fmtBs(b.revenue_bs),
+            fmtUsd(b.unit_cost_usd),
+            fmtUsd(b.profit_usd),
+            fmtInt(b.remaining_stock)
+          ]),
+          footerRow: ['TOTALES', '', '', `${fmtInt(filteredSalesByBatch.length)} lotes`, fmtInt(totUnits), fmtUsd(totRevUsd), fmtBs(totRevBs), '', fmtUsd(totProfitUsd), ''],
+          emptyText: `No hay ventas por lote entre ${displayStartDate} y ${displayEndDate}.`
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'TOP_SELLERS') {
+      const totUnits = filteredTopSellers.reduce((a, x) => a + x.total_units_sold, 0);
+      const totRevUsd = filteredTopSellers.reduce((a, x) => a + x.total_revenue_usd, 0);
+      const totRevBs = filteredTopSellers.reduce((a, x) => a + (x.total_revenue_bs ?? x.total_revenue_usd * bcvRate), 0);
+
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Top Artículos Más Vendidos',
+        subtitle: 'Ranking de mayor rotación y recaudación en el período seleccionado',
+        orientation: 'portrait',
+        sections: [{
+          title: `Top ${fmtInt(filteredTopSellers.length)} Artículos`,
+          columns: [
+            { label: '#', align: 'center', mono: true },
+            { label: 'Código', mono: true },
+            { label: 'Artículo', bold: true },
+            { label: 'Categoría' },
+            { label: 'Vendidos', align: 'center', mono: true, bold: true },
+            { label: 'Recaudación ($)', align: 'right', mono: true, bold: true },
+            { label: 'Recaudación (Bs.)', align: 'right', mono: true },
+            { label: 'Stock', align: 'center', mono: true }
+          ],
+          rows: filteredTopSellers.map((i, idx) => [
+            idx + 1,
+            i.code,
+            i.name,
+            i.category || 'General',
+            fmtInt(i.total_units_sold),
+            fmtUsd(i.total_revenue_usd),
+            fmtBs(i.total_revenue_bs ?? i.total_revenue_usd * bcvRate),
+            fmtInt(i.current_stock)
+          ]),
+          footerRow: ['', '', 'TOTALES', '', fmtInt(totUnits), fmtUsd(totRevUsd), fmtBs(totRevBs), '']
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'LOW_STOCK') {
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Poco Stock y Agotados',
+        subtitle: 'Artículos con existencia menor o igual al stock mínimo de seguridad',
+        orientation: 'portrait',
+        sections: [{
+          title: `Artículos que Requieren Reposición (${fmtInt(filteredLowStock.length)})`,
+          kpis: [
+            { label: 'Total Críticos', value: fmtInt(filteredLowStock.length), accent: 'amber' },
+            { label: 'Agotados (0 und.)', value: fmtInt(filteredLowStock.filter((x) => x.total_stock <= 0).length), accent: 'rose' }
+          ],
+          columns: [
+            { label: 'Código', mono: true },
+            { label: 'Artículo', bold: true },
+            { label: 'Categoría' },
+            { label: 'Stock', align: 'center', mono: true, bold: true },
+            { label: 'Mín.', align: 'center', mono: true },
+            { label: 'Costo', align: 'right', mono: true },
+            { label: 'Venta', align: 'right', mono: true },
+            { label: 'Ubicación', align: 'center' },
+            { label: 'Estado', align: 'center', bold: true }
+          ],
+          rows: filteredLowStock.map((i) => [
+            i.code,
+            i.name,
+            i.category || 'General',
+            fmtInt(i.total_stock),
+            fmtInt(i.min_stock),
+            fmtUsd(i.cost_price),
+            fmtUsd(i.selling_price),
+            i.warehouse_location || 'Estante',
+            i.stock_status === 'OUT' ? 'AGOTADO' : 'BAJO'
+          ])
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'DEAD_STOCK') {
+      const totLockedUsd = filteredDeadStock.reduce((a, x) => a + x.locked_capital_usd, 0);
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Artículos Sin Rotación ("Huesos")',
+        subtitle: 'Artículos registrados con cero ventas válidas históricas',
+        orientation: 'portrait',
+        sections: [{
+          title: `Capital Inmovilizado (${fmtInt(filteredDeadStock.length)} artículos)`,
+          kpis: [
+            { label: 'Artículos sin Ventas', value: fmtInt(filteredDeadStock.length), accent: 'rose' },
+            { label: 'Capital Estancado ($)', value: fmtUsd(totLockedUsd), sub: fmtBs(totLockedUsd * bcvRate), accent: 'amber' }
+          ],
+          columns: [
+            { label: 'Código', mono: true },
+            { label: 'Artículo', bold: true },
+            { label: 'Categoría' },
+            { label: 'Stock', align: 'center', mono: true },
+            { label: 'Costo Unit.', align: 'right', mono: true },
+            { label: 'Venta', align: 'right', mono: true },
+            { label: 'Estancado ($)', align: 'right', mono: true, bold: true },
+            { label: 'Ubicación', align: 'center' }
+          ],
+          rows: filteredDeadStock.map((i) => [
+            i.code,
+            i.name,
+            i.category || 'General',
+            fmtInt(i.current_stock),
+            fmtUsd(i.cost_price),
+            fmtUsd(i.selling_price),
+            fmtUsd(i.locked_capital_usd),
+            i.warehouse_location || 'Depósito'
+          ]),
+          footerRow: ['', 'TOTAL INMOVILIZADO', '', '', '', '', fmtUsd(totLockedUsd), '']
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'CATEGORIES') {
+      const totUnits = filteredCategories.reduce((a, x) => a + x.units_count, 0);
+      const totCost = filteredCategories.reduce((a, x) => a + x.cost_usd, 0);
+      const totRetail = filteredCategories.reduce((a, x) => a + x.retail_usd, 0);
+      const totPct = summary.valuation_cost_usd > 0 ? (totCost / summary.valuation_cost_usd) * 100 : 0;
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Valoración de Inventario por Categorías',
+        subtitle: 'Distribución del capital invertido por línea farmacéutica',
+        orientation: 'portrait',
+        sections: [{
+          title: `Categorías (${fmtInt(filteredCategories.length)})`,
+          columns: [
+            { label: 'Categoría', bold: true },
+            { label: 'Artículos', align: 'center', mono: true },
+            { label: 'Unidades', align: 'center', mono: true },
+            { label: 'Costo ($)', align: 'right', mono: true, bold: true },
+            { label: 'Costo (Bs.)', align: 'right', mono: true },
+            { label: 'Venta Est. ($)', align: 'right', mono: true },
+            { label: '% Inv.', align: 'right', mono: true }
+          ],
+          rows: filteredCategories.map((c) => {
+            const pct = summary.valuation_cost_usd > 0 ? (c.cost_usd / summary.valuation_cost_usd) * 100 : 0;
+            return [
+              c.category || 'Sin Categoría',
+              fmtInt(c.products_count),
+              fmtInt(c.units_count),
+              fmtUsd(c.cost_usd),
+              fmtBs(c.cost_usd * bcvRate),
+              fmtUsd(c.retail_usd),
+              fmtPct(pct)
+            ];
+          }),
+          footerRow: ['TOTALES', '', fmtInt(totUnits), fmtUsd(totCost), fmtBs(totCost * bcvRate), fmtUsd(totRetail), fmtPct(totPct)]
+        }]
+      });
+      return;
+    }
+
+    if (targetTab === 'EXPIRIES') {
+      const totRiskUsd = filteredExpiring.reduce((a, b) => a + b.stock * b.cost_price, 0);
+      printExecutiveReport({
+        ...baseOpts,
+        title: 'Reporte de Lotes Vencidos y Próximos a Vencer',
+        subtitle: 'Control preventivo de caducidad (< 60 días)',
+        orientation: 'portrait',
+        sections: [{
+          title: `Lotes en Observación (${fmtInt(filteredExpiring.length)})`,
+          kpis: [
+            { label: 'Lotes en Riesgo', value: fmtInt(filteredExpiring.length), accent: 'amber' },
+            { label: 'Costo en Riesgo', value: fmtUsd(totRiskUsd), sub: fmtBs(totRiskUsd * bcvRate), accent: 'rose' }
+          ],
+          columns: [
+            { label: 'N° Lote', mono: true, bold: true },
+            { label: 'Artículo', bold: true },
+            { label: 'Código', mono: true },
+            { label: 'Caducidad', align: 'center', mono: true },
+            { label: 'Unid.', align: 'center', mono: true },
+            { label: 'Costo Riesgo ($)', align: 'right', mono: true, bold: true },
+            { label: 'Estado', align: 'center', bold: true }
+          ],
+          rows: filteredExpiring.map((b) => [
+            b.batch_number,
+            b.product_name,
+            b.product_code,
+            b.expiry_date,
+            fmtInt(b.stock),
+            fmtUsd(b.stock * b.cost_price),
+            b.status === 'EXPIRED' ? 'VENCIDO' : 'PRÓX. VENCER'
+          ]),
+          footerRow: ['', 'TOTAL EN RIESGO', '', '', '', fmtUsd(totRiskUsd), '']
+        }]
+      });
+      return;
+    }
+
+    // OVERVIEW: Resumen Ejecutivo Limpio
+    printExecutiveReport({
+      ...baseOpts,
+      title: 'Resumen Ejecutivo de Inventario y Ventas',
+      subtitle: 'Valoración real de existencias y balance del período seleccionado',
+      orientation: 'portrait',
+      sections: [
+        {
+          title: '1. Balance de Valoración Económica de Inventario',
+          kpis: [
+            { label: 'Catálogo / Unidades', value: `${fmtInt(summary.total_products)} art.`, sub: `${fmtInt(summary.total_units)} und. en stock`, accent: 'blue' },
+            { label: 'Capital a Costo', value: fmtUsd(summary.valuation_cost_usd), sub: fmtBs(summary.valuation_cost_bs), accent: 'amber' },
+            { label: 'Capital a Venta', value: fmtUsd(summary.valuation_retail_usd), sub: fmtBs(summary.valuation_retail_bs), accent: 'emerald' },
+            { label: 'Ganancia Est. / Margen', value: fmtUsd(summary.projected_profit_usd), sub: `Margen: ${fmtPct(summary.margin_percentage)}`, accent: 'purple' }
+          ]
+        },
+        {
+          title: `2. Resumen de Ventas del Período (${rangeLabel})`,
+          kpis: [
+            { label: 'Facturas / Unidades', value: `${fmtInt(summary.period_invoices_count)} / ${fmtInt(summary.period_units_sold)}`, accent: 'blue' },
+            { label: 'Total Vendido', value: fmtUsd(summary.period_revenue_usd), sub: fmtBs(summary.period_revenue_bs), accent: 'emerald' },
+            { label: 'Costo Vendido', value: fmtUsd(summary.period_cost_usd), accent: 'amber' },
+            { label: 'Ganancia / Margen', value: fmtUsd(summary.period_profit_usd), sub: `Margen: ${fmtPct(summary.period_margin_pct)}`, accent: 'purple' }
+          ]
+        },
+        {
+          title: `3. Top 10 Artículos Más Vendidos (${rangeLabel})`,
+          columns: [
+            { label: '#', align: 'center', mono: true },
+            { label: 'Código', mono: true },
+            { label: 'Artículo', bold: true },
+            { label: 'Vendidos', align: 'center', mono: true },
+            { label: 'Total ($)', align: 'right', mono: true },
+            { label: 'Stock', align: 'center', mono: true }
+          ],
+          rows: (data?.top_sellers || []).slice(0, 10).map((i, idx) => [
+            idx + 1,
+            i.code,
+            i.name,
+            fmtInt(i.total_units_sold),
+            fmtUsd(i.total_revenue_usd),
+            fmtInt(i.current_stock)
+          ])
+        }
+      ]
+    });
+  };
+
+  const tabPrintLabels: Record<ReportTab, string> = {
+    OVERVIEW: 'Resumen Ejecutivo',
+    DAILY_SALES: 'Ventas Diarias / Artículos',
+    SALES_CATEGORIES: 'Ventas por Categoría',
+    SALES_BATCHES: 'Ventas por Lote',
+    LOW_STOCK: 'Poco Stock / Agotados',
+    TOP_SELLERS: 'Más Vendidos (Top)',
+    DEAD_STOCK: 'Sin Rotación ("Huesos")',
+    CATEGORIES: 'Valoración por Categorías',
+    EXPIRIES: 'Lotes por Vencer'
+  };
+
   return (
     <div className="space-y-6 print:m-0 print:p-0">
       
@@ -349,14 +786,42 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             <span>Actualizar</span>
           </button>
 
-          <button
-            onClick={() => window.print()}
-            className="px-4 py-2 rounded-xl bg-[#006837] hover:bg-[#00522c] text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-900/20 transition active:scale-95 cursor-pointer"
-            title="Imprimir informe de inventario o guardar en PDF"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Imprimir / PDF</span>
-          </button>
+          <div ref={printMenuRef} className="relative flex items-center">
+            <button
+              onClick={() => handlePrintReport(activeTab)}
+              className="px-4 py-2 rounded-l-xl bg-[#006837] hover:bg-[#00522c] text-white font-extrabold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-900/20 transition active:scale-95 cursor-pointer"
+              title={`Imprimir en PDF limpio únicamente: ${tabPrintLabels[activeTab]}`}
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>PDF: {tabPrintLabels[activeTab]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPrintMenu((v) => !v)}
+              className="px-2.5 py-2 rounded-r-xl bg-[#00522c] hover:bg-[#004022] border-l border-emerald-400/30 text-white font-extrabold text-xs shadow-md transition cursor-pointer"
+              title="Elegir cualquier reporte independiente para imprimir en PDF"
+            >
+              ▾
+            </button>
+            {showPrintMenu && (
+              <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl z-50 py-1.5 text-xs">
+                <p className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-800 mb-1">
+                  Imprimir Reporte Independiente (PDF)
+                </p>
+                {(Object.keys(tabPrintLabels) as ReportTab[]).map((tabKey) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    onClick={() => handlePrintReport(tabKey)}
+                    className="w-full text-left px-3 py-1.5 text-slate-200 hover:bg-emerald-700 hover:text-white font-bold flex items-center gap-2 transition cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 opacity-80" />
+                    <span>{tabPrintLabels[tabKey]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -402,30 +867,12 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
         </div>
       </div>
 
-      {/* Printable Header (Visible only when printing) */}
       {errorMsg && (
         <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-700/60 text-rose-300 text-xs font-bold flex items-center justify-between print:hidden">
           <span>⚠️ {errorMsg}</span>
           <button onClick={() => fetchInventoryReport(startDate, endDate)} className="underline cursor-pointer">Reintentar</button>
         </div>
       )}
-
-      <div className="hidden print:block mb-6 border-b-2 border-slate-900 pb-3">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-xl font-black text-slate-900">Expendio de Medicinas Amanda B&V C.A.</h1>
-            <p className="text-xs text-slate-600">RIF: J-503951060 &bull; SICM: 50530 &bull; Arenales, Edo. Lara, Venezuela</p>
-            <p className="text-xs font-bold text-slate-800 mt-1 uppercase tracking-wider">
-              INFORME DE INVENTARIO, EXISTENCIAS Y VENTAS ({displayStartDate} al {displayEndDate})
-            </p>
-          </div>
-          <div className="text-right text-xs">
-            <p className="font-mono font-bold">Fecha de Emisión: {new Date().toLocaleDateString('es-VE')} {new Date().toLocaleTimeString('es-VE')}</p>
-            <p className="text-slate-600">Tasa Oficial BCV: {fmtBs(bcvRate)}</p>
-            <p className="text-slate-600 font-bold">Total Artículos: {fmtInt(summary.total_products)} | Unidades Físicas: {fmtInt(summary.total_units)}</p>
-          </div>
-        </div>
-      </div>
 
       {/* KPI Cards: Resumen de Capital y Existencias */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1421,95 +1868,6 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
           </div>
         </div>
       )}
-
-      {/* Printable Tables Section (Rendered when user prints the entire report) */}
-      <div className="hidden print:block space-y-6 text-slate-900 text-xs">
-        <div>
-          <h3 className="font-black text-sm uppercase border-b border-slate-900 pb-1 mb-2">
-            1. Resumen de Valoración y Capital
-          </h3>
-          <table className="w-full border-collapse border border-slate-400 text-left text-xs mb-4">
-            <tbody>
-              <tr className="border-b border-slate-300">
-                <td className="p-2 font-bold bg-slate-100 w-1/3">Total Artículos Registrados:</td>
-                <td className="p-2">{fmtInt(summary.total_products)} productos</td>
-                <td className="p-2 font-bold bg-slate-100 w-1/3">Total Unidades Físicas:</td>
-                <td className="p-2">{fmtInt(summary.total_units)} und.</td>
-              </tr>
-              <tr className="border-b border-slate-300">
-                <td className="p-2 font-bold bg-slate-100">Capital a Precio Costo:</td>
-                <td className="p-2 font-bold">{fmtUsd(summary.valuation_cost_usd)} ({fmtBs(summary.valuation_cost_bs)})</td>
-                <td className="p-2 font-bold bg-slate-100">Capital a Precio Venta:</td>
-                <td className="p-2 font-bold">{fmtUsd(summary.valuation_retail_usd)} ({fmtBs(summary.valuation_retail_bs)})</td>
-              </tr>
-              <tr>
-                <td className="p-2 font-bold bg-slate-100">Ganancia Proyectada:</td>
-                <td className="p-2 font-bold text-slate-900">{fmtUsd(summary.projected_profit_usd)} ({fmtBs(summary.projected_profit_bs)})</td>
-                <td className="p-2 font-bold bg-slate-100">Margen Comercial Estimado:</td>
-                <td className="p-2 font-bold">{fmtPct(summary.margin_percentage)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div>
-          <h3 className="font-black text-sm uppercase border-b border-slate-900 pb-1 mb-2">
-            2. Artículos con Poco Stock o Agotados ({data?.low_stock_items?.length || 0})
-          </h3>
-          <table className="w-full border-collapse border border-slate-400 text-left text-[10px]">
-            <thead>
-              <tr className="bg-slate-200">
-                <th className="p-1 border border-slate-400">Código</th>
-                <th className="p-1 border border-slate-400">Artículo</th>
-                <th className="p-1 border border-slate-400 text-center">Stock</th>
-                <th className="p-1 border border-slate-400 text-center">Mínimo</th>
-                <th className="p-1 border border-slate-400 text-right">P. Venta</th>
-                <th className="p-1 border border-slate-400 text-center">Ubicación</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.low_stock_items || []).slice(0, 20).map(item => (
-                <tr key={item.id} className="border-b border-slate-300">
-                  <td className="p-1 font-mono">{item.code}</td>
-                  <td className="p-1 font-bold">{item.name}</td>
-                  <td className="p-1 text-center font-bold">{item.total_stock}</td>
-                  <td className="p-1 text-center">{item.min_stock}</td>
-                  <td className="p-1 text-right font-mono">{fmtUsd(item.selling_price)}</td>
-                  <td className="p-1 text-center">{item.warehouse_location || 'Estante'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div>
-          <h3 className="font-black text-sm uppercase border-b border-slate-900 pb-1 mb-2">
-            3. Top Artículos Más Vendidos ({data?.top_sellers?.length || 0})
-          </h3>
-          <table className="w-full border-collapse border border-slate-400 text-left text-[10px]">
-            <thead>
-              <tr className="bg-slate-200">
-                <th className="p-1 border border-slate-400">Código</th>
-                <th className="p-1 border border-slate-400">Artículo</th>
-                <th className="p-1 border border-slate-400 text-center">Vendidos</th>
-                <th className="p-1 border border-slate-400 text-right">Total USD</th>
-                <th className="p-1 border border-slate-400 text-center">Stock Actual</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data?.top_sellers || []).slice(0, 15).map(item => (
-                <tr key={item.id} className="border-b border-slate-300">
-                  <td className="p-1 font-mono">{item.code}</td>
-                  <td className="p-1 font-bold">{item.name}</td>
-                  <td className="p-1 text-center font-bold">{item.total_units_sold}</td>
-                  <td className="p-1 text-right font-mono">{fmtUsd(item.total_revenue_usd)}</td>
-                  <td className="p-1 text-center">{item.current_stock}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
 
     </div>
   );
