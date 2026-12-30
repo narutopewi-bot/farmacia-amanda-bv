@@ -341,6 +341,23 @@ export function initDatabase() {
   try { db.exec("ALTER TABLE products ADD COLUMN iva_percent REAL DEFAULT 16.0"); } catch(e){}
   try { db.exec("ALTER TABLE products ADD COLUMN profit_margin REAL DEFAULT 0.0"); } catch(e){}
 
+  // Reparación puntual de lotes con costo corrupto (código de barras escaneado o monto erróneo en Bs.)
+  try {
+    db.prepare(`
+      UPDATE batches
+      SET cost_price = (SELECT p.cost_price FROM products p WHERE p.id = batches.product_id)
+      WHERE (
+          (id = 2109 AND product_id = 2112 AND cost_price > 1000)
+          OR (id = 578 AND product_id = 582 AND cost_price > 100)
+          OR cost_price >= 50000
+        )
+        AND EXISTS (
+          SELECT 1 FROM products p
+          WHERE p.id = batches.product_id AND p.cost_price > 0 AND p.cost_price < 50000
+        )
+    `).run();
+  } catch (e) {}
+
   // Prolago Cajas y Turnos migrations
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN numero INTEGER"); } catch(e){}
   try { db.exec("ALTER TABLE cash_registers ADD COLUMN nombre_caja TEXT DEFAULT 'Caja 1'"); } catch(e){}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Package, DollarSign, TrendingUp, AlertTriangle, 
   Award, Archive, RefreshCw, Printer, Search, 
@@ -7,7 +7,41 @@ import {
   BarChart3, ArrowDownRight, Warehouse
 } from 'lucide-react';
 
+const getVeTodayStr = (offsetDays = 0): string => {
+  const dt = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(dt);
+};
+
+const getVeMonthStartStr = (): string => {
+  const today = getVeTodayStr(0);
+  return `${today.slice(0, 7)}-01`;
+};
+
+const fmtNum = (val: number | string | undefined | null, decimals = 2): string => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return (0).toLocaleString('es-VE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return n.toLocaleString('es-VE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+};
+
+const fmtUsd = (val: number | string | undefined | null): string => `$${fmtNum(val, 2)}`;
+const fmtBs = (val: number | string | undefined | null): string => `Bs. ${fmtNum(val, 2)}`;
+const fmtInt = (val: number | string | undefined | null): string => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  return Math.round(n).toLocaleString('es-VE');
+};
+const fmtPct = (val: number | string | undefined | null): string => `${fmtNum(val, 1)}%`;
+
 interface InventoryReportData {
+  date_range?: {
+    startDate: string;
+    endDate: string;
+  };
   summary: {
     total_products: number;
     total_units: number;
@@ -22,6 +56,14 @@ interface InventoryReportData {
     out_of_stock_count: number;
     dead_stock_count: number;
     bcv_rate: number;
+    period_invoices_count?: number;
+    period_products_sold_count?: number;
+    period_units_sold?: number;
+    period_revenue_usd?: number;
+    period_revenue_bs?: number;
+    period_cost_usd?: number;
+    period_profit_usd?: number;
+    period_margin_pct?: string;
   };
   low_stock_items: Array<{
     id: number;
@@ -49,7 +91,51 @@ interface InventoryReportData {
     cost_price: number;
     total_units_sold: number;
     total_revenue_usd: number;
+    total_revenue_bs?: number;
     current_stock: number;
+  }>;
+  sales_by_product?: Array<{
+    id: number;
+    code: string;
+    name: string;
+    generic_name?: string;
+    category?: string;
+    presentation?: string;
+    units_sold: number;
+    invoices_count: number;
+    revenue_usd: number;
+    revenue_bs: number;
+    cost_usd: number;
+    profit_usd: number;
+    margin_pct: number;
+    current_stock: number;
+  }>;
+  sales_by_category?: Array<{
+    category: string;
+    products_count: number;
+    units_sold: number;
+    revenue_usd: number;
+    revenue_bs: number;
+    cost_usd: number;
+    profit_usd: number;
+    margin_pct: number;
+  }>;
+  sales_by_batch?: Array<{
+    batch_id: number | null;
+    batch_number: string;
+    expiry_date: string;
+    product_id: number;
+    product_code: string;
+    product_name: string;
+    category?: string;
+    units_sold: number;
+    revenue_usd: number;
+    revenue_bs: number;
+    unit_cost_usd: number;
+    cost_usd: number;
+    profit_usd: number;
+    margin_pct: number;
+    remaining_stock: number;
   }>;
   dead_stock: Array<{
     id: number;
@@ -93,26 +179,66 @@ interface Props {
 export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
   const [data, setData] = useState<InventoryReportData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'OVERVIEW' | 'LOW_STOCK' | 'TOP_SELLERS' | 'DEAD_STOCK' | 'CATEGORIES' | 'EXPIRIES'>('OVERVIEW');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<
+    'OVERVIEW' | 'DAILY_SALES' | 'SALES_CATEGORIES' | 'SALES_BATCHES' | 'LOW_STOCK' | 'TOP_SELLERS' | 'DEAD_STOCK' | 'CATEGORIES' | 'EXPIRIES'
+  >('OVERVIEW');
   const [searchTerm, setSearchTerm] = useState('');
+  const [startDate, setStartDate] = useState<string>(() => getVeTodayStr(0));
+  const [endDate, setEndDate] = useState<string>(() => getVeTodayStr(0));
+  const requestIdRef = useRef(0);
 
-  const fetchInventoryReport = async () => {
+  const fetchInventoryReport = async (from = startDate, to = endDate, signal?: AbortSignal) => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
+    setErrorMsg(null);
     try {
-      const res = await fetch('/api/reports/inventory');
+      const qs = new URLSearchParams({ startDate: from, endDate: to }).toString();
+      const res = await fetch(`/api/reports/inventory?${qs}`, { signal });
       if (!res.ok) throw new Error('Error al cargar reporte de inventario');
       const json = await res.json();
-      setData(json);
-    } catch (err) {
+      if (reqId === requestIdRef.current) {
+        setData(json);
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.error('Error fetching inventory report:', err);
+      if (reqId === requestIdRef.current) {
+        setErrorMsg(err?.message || 'No se pudo cargar el reporte para el rango seleccionado.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchInventoryReport();
-  }, []);
+    const controller = new AbortController();
+    fetchInventoryReport(startDate, endDate, controller.signal);
+    return () => controller.abort();
+  }, [startDate, endDate]);
+
+  const displayStartDate = data?.date_range?.startDate || (startDate <= endDate ? startDate : endDate);
+  const displayEndDate = data?.date_range?.endDate || (startDate <= endDate ? endDate : startDate);
+
+  const applyPresetRange = (preset: 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH') => {
+    if (preset === 'TODAY') {
+      const d = getVeTodayStr(0);
+      setStartDate(d);
+      setEndDate(d);
+    } else if (preset === 'YESTERDAY') {
+      const d = getVeTodayStr(-1);
+      setStartDate(d);
+      setEndDate(d);
+    } else if (preset === 'WEEK') {
+      setStartDate(getVeTodayStr(-6));
+      setEndDate(getVeTodayStr(0));
+    } else {
+      setStartDate(getVeMonthStartStr());
+      setEndDate(getVeTodayStr(0));
+    }
+  };
 
   const summary = data?.summary || {
     total_products: 0,
@@ -165,6 +291,25 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
     b.batch_number.toLowerCase().includes(term)
   );
 
+  const filteredSalesByProduct = (data?.sales_by_product || []).filter(item =>
+    !term ||
+    item.name.toLowerCase().includes(term) ||
+    item.code.toLowerCase().includes(term) ||
+    (item.category && item.category.toLowerCase().includes(term))
+  );
+
+  const filteredSalesByCategory = (data?.sales_by_category || []).filter(cat =>
+    !term || (cat.category || 'Sin categoría').toLowerCase().includes(term)
+  );
+
+  const filteredSalesByBatch = (data?.sales_by_batch || []).filter(b =>
+    !term ||
+    b.product_name.toLowerCase().includes(term) ||
+    b.product_code.toLowerCase().includes(term) ||
+    b.batch_number.toLowerCase().includes(term) ||
+    (b.category && b.category.toLowerCase().includes(term))
+  );
+
   return (
     <div className="space-y-6 print:m-0 print:p-0">
       
@@ -195,7 +340,7 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={fetchInventoryReport}
+            onClick={() => fetchInventoryReport(startDate, endDate)}
             disabled={loading}
             className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-xs flex items-center gap-1.5 shadow-md transition active:scale-95 cursor-pointer"
             title="Refrescar reporte"
@@ -215,20 +360,69 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
         </div>
       </div>
 
+      {/* Selector de Rango de Fechas para Ventas (Horario Venezuela UTC-4) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-3 shadow-sm print:hidden">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-extrabold text-slate-300 flex items-center gap-1.5 mr-1">
+            <Calendar className="w-4 h-4 text-emerald-400" />
+            <span>Rango de Ventas:</span>
+          </span>
+          <label className="flex items-center gap-1.5 text-slate-400 font-bold">
+            <span>Desde</span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-850 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-emerald-500"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-slate-400 font-bold">
+            <span>Hasta</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-850 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-emerald-500"
+            />
+          </label>
+          <div className="flex items-center gap-1 ml-1">
+            <button onClick={() => applyPresetRange('TODAY')} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-700 text-slate-200 hover:text-white text-[11px] font-bold transition cursor-pointer">Hoy</button>
+            <button onClick={() => applyPresetRange('YESTERDAY')} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-700 text-slate-200 hover:text-white text-[11px] font-bold transition cursor-pointer">Ayer</button>
+            <button onClick={() => applyPresetRange('WEEK')} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-700 text-slate-200 hover:text-white text-[11px] font-bold transition cursor-pointer">7 días</button>
+            <button onClick={() => applyPresetRange('MONTH')} className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-emerald-700 text-slate-200 hover:text-white text-[11px] font-bold transition cursor-pointer">Este mes</button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+          <span className="px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 font-bold">
+            Ventas: {fmtUsd(summary.period_revenue_usd)} / {fmtBs(summary.period_revenue_bs)}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-blue-950/60 border border-blue-700/50 text-blue-300 font-bold">
+            {fmtInt(summary.period_units_sold)} und. • {fmtInt(summary.period_invoices_count)} fact.
+          </span>
+        </div>
+      </div>
+
       {/* Printable Header (Visible only when printing) */}
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-700/60 text-rose-300 text-xs font-bold flex items-center justify-between print:hidden">
+          <span>⚠️ {errorMsg}</span>
+          <button onClick={() => fetchInventoryReport(startDate, endDate)} className="underline cursor-pointer">Reintentar</button>
+        </div>
+      )}
+
       <div className="hidden print:block mb-6 border-b-2 border-slate-900 pb-3">
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-xl font-black text-slate-900">Expendio de Medicinas Amanda B&V C.A.</h1>
-            <p className="text-xs text-slate-600">RIF: J-40192841-0 &bull; SICM: 50530 &bull; Caracas, Venezuela</p>
+            <p className="text-xs text-slate-600">RIF: J-503951060 &bull; SICM: 50530 &bull; Arenales, Edo. Lara, Venezuela</p>
             <p className="text-xs font-bold text-slate-800 mt-1 uppercase tracking-wider">
-              INFORME EJECUTIVO DE VALORACIÓN DE INVENTARIO Y ROTACIÓN
+              INFORME DE INVENTARIO, EXISTENCIAS Y VENTAS ({displayStartDate} al {displayEndDate})
             </p>
           </div>
           <div className="text-right text-xs">
-            <p className="font-mono font-bold">Fecha de Emisión: {new Date().toLocaleDateString()} {new Date().toLocaleTimeString()}</p>
-            <p className="text-slate-600">Tasa Oficial BCV: Bs. {bcvRate.toFixed(2)}</p>
-            <p className="text-slate-600 font-bold">Total Artículos: {summary.total_products} | Unidades Físicas: {summary.total_units}</p>
+            <p className="font-mono font-bold">Fecha de Emisión: {new Date().toLocaleDateString('es-VE')} {new Date().toLocaleTimeString('es-VE')}</p>
+            <p className="text-slate-600">Tasa Oficial BCV: {fmtBs(bcvRate)}</p>
+            <p className="text-slate-600 font-bold">Total Artículos: {fmtInt(summary.total_products)} | Unidades Físicas: {fmtInt(summary.total_units)}</p>
           </div>
         </div>
       </div>
@@ -244,12 +438,12 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-white">{summary.total_products}</span>
+            <span className="text-2xl font-black text-white">{fmtInt(summary.total_products)}</span>
             <span className="text-xs text-slate-400 font-bold">artículos reg.</span>
           </div>
           <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
             <span className="text-slate-400">Unidades en existencias:</span>
-            <span className="font-extrabold text-blue-400">{summary.total_units.toLocaleString()} und.</span>
+            <span className="font-extrabold text-blue-400">{fmtInt(summary.total_units)} und.</span>
           </div>
         </div>
 
@@ -262,12 +456,12 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             </div>
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-black text-amber-400">${summary.valuation_cost_usd.toFixed(2)}</span>
+            <span className="text-2xl font-black text-amber-400 font-mono">{fmtUsd(summary.valuation_cost_usd)}</span>
             <span className="text-[11px] text-slate-500 font-bold">USD</span>
           </div>
           <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
             <span className="text-slate-400">Equivalente BCV:</span>
-            <span className="font-extrabold text-slate-200">Bs. {summary.valuation_cost_bs.toFixed(2)}</span>
+            <span className="font-extrabold text-slate-200 font-mono">{fmtBs(summary.valuation_cost_bs)}</span>
           </div>
         </div>
 
@@ -280,12 +474,12 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             </div>
           </div>
           <div className="flex items-baseline gap-1.5">
-            <span className="text-2xl font-black text-emerald-400">${summary.valuation_retail_usd.toFixed(2)}</span>
+            <span className="text-2xl font-black text-emerald-400 font-mono">{fmtUsd(summary.valuation_retail_usd)}</span>
             <span className="text-[11px] text-slate-500 font-bold">USD</span>
           </div>
           <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
             <span className="text-slate-400">Equivalente BCV:</span>
-            <span className="font-extrabold text-slate-200">Bs. {summary.valuation_retail_bs.toFixed(2)}</span>
+            <span className="font-extrabold text-slate-200 font-mono">{fmtBs(summary.valuation_retail_bs)}</span>
           </div>
         </div>
 
@@ -298,14 +492,14 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             </div>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-purple-400">${summary.projected_profit_usd.toFixed(2)}</span>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-extrabold">
-              {summary.margin_percentage}%
+            <span className="text-2xl font-black text-purple-400 font-mono">{fmtUsd(summary.projected_profit_usd)}</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-extrabold font-mono">
+              {fmtPct(summary.margin_percentage)}
             </span>
           </div>
           <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
             <span className="text-slate-400">Ganancia en Bolívares:</span>
-            <span className="font-extrabold text-slate-200">Bs. {summary.projected_profit_bs.toFixed(2)}</span>
+            <span className="font-extrabold text-slate-200 font-mono">{fmtBs(summary.projected_profit_bs)}</span>
           </div>
         </div>
       </div>
@@ -386,6 +580,44 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             }`}
           >
             📊 Resumen General
+          </button>
+
+          <button
+            onClick={() => setActiveTab('DAILY_SALES')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              activeTab === 'DAILY_SALES'
+                ? 'bg-[#006837] text-white shadow-md'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            📋 Ventas Diarias / Artículos
+            {(summary.period_products_sold_count || 0) > 0 && (
+              <span className="px-1.5 py-0.2 bg-emerald-400 text-slate-950 font-black rounded-full text-[10px]">
+                {summary.period_products_sold_count}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('SALES_CATEGORIES')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'SALES_CATEGORIES'
+                ? 'bg-[#006837] text-white shadow-md'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            🗂️ Ventas x Categoría
+          </button>
+
+          <button
+            onClick={() => setActiveTab('SALES_BATCHES')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap cursor-pointer ${
+              activeTab === 'SALES_BATCHES'
+                ? 'bg-[#006837] text-white shadow-md'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            📦 Ventas x Lote
           </button>
 
           <button
@@ -475,23 +707,59 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="p-4 rounded-xl bg-slate-850 border border-slate-800">
                 <span className="text-xs text-slate-400 font-bold">Costo Total de Reposición</span>
-                <p className="text-xl font-black text-amber-400 mt-1">${summary.valuation_cost_usd.toFixed(2)}</p>
-                <p className="text-xs text-slate-400 mt-0.5 font-mono">Bs. {summary.valuation_cost_bs.toFixed(2)}</p>
+                <p className="text-xl font-black text-amber-400 font-mono mt-1">{fmtUsd(summary.valuation_cost_usd)}</p>
+                <p className="text-xs text-slate-400 mt-0.5 font-mono">{fmtBs(summary.valuation_cost_bs)}</p>
                 <p className="text-[11px] text-slate-500 mt-2">Capital neto que tienes invertido en la botica.</p>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-850 border border-slate-800">
                 <span className="text-xs text-slate-400 font-bold">Valor Estimado a la Venta</span>
-                <p className="text-xl font-black text-emerald-400 mt-1">${summary.valuation_retail_usd.toFixed(2)}</p>
-                <p className="text-xs text-slate-400 mt-0.5 font-mono">Bs. {summary.valuation_retail_bs.toFixed(2)}</p>
+                <p className="text-xl font-black text-emerald-400 font-mono mt-1">{fmtUsd(summary.valuation_retail_usd)}</p>
+                <p className="text-xs text-slate-400 mt-0.5 font-mono">{fmtBs(summary.valuation_retail_bs)}</p>
                 <p className="text-[11px] text-slate-500 mt-2">Ingreso bruto al vender la totalidad del stock actual.</p>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-850 border border-slate-800">
                 <span className="text-xs text-slate-400 font-bold">Ganancia Bruta Proyectada</span>
-                <p className="text-xl font-black text-purple-400 mt-1">${summary.projected_profit_usd.toFixed(2)}</p>
-                <p className="text-xs text-slate-400 mt-0.5 font-mono">Bs. {summary.projected_profit_bs.toFixed(2)}</p>
-                <p className="text-[11px] text-purple-300 mt-2 font-bold">Margen comercial global: {summary.margin_percentage}%</p>
+                <p className="text-xl font-black text-purple-400 font-mono mt-1">{fmtUsd(summary.projected_profit_usd)}</p>
+                <p className="text-xs text-slate-400 mt-0.5 font-mono">{fmtBs(summary.projected_profit_bs)}</p>
+                <p className="text-[11px] text-purple-300 mt-2 font-bold">Margen comercial global: {fmtPct(summary.margin_percentage)}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Resumen rápido de ventas en el rango seleccionado */}
+          <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h4 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-400" />
+                <span>Resumen de Ventas del Período ({displayStartDate} al {displayEndDate})</span>
+              </h4>
+              <button
+                onClick={() => setActiveTab('DAILY_SALES')}
+                className="text-xs text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
+              >
+                Ver detalle por artículo →
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-850 border border-slate-800">
+                <span className="text-slate-400 font-bold block">Facturas / Unidades</span>
+                <span className="text-lg font-black text-white font-mono">{fmtInt(summary.period_invoices_count)} / {fmtInt(summary.period_units_sold)}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-850 border border-slate-800">
+                <span className="text-slate-400 font-bold block">Total Vendido</span>
+                <span className="text-lg font-black text-emerald-400 font-mono">{fmtUsd(summary.period_revenue_usd)}</span>
+                <span className="text-[10px] text-slate-400 font-mono block">{fmtBs(summary.period_revenue_bs)}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-850 border border-slate-800">
+                <span className="text-slate-400 font-bold block">Costo Vendido</span>
+                <span className="text-lg font-black text-amber-400 font-mono">{fmtUsd(summary.period_cost_usd)}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-850 border border-slate-800">
+                <span className="text-slate-400 font-bold block">Ganancia / Margen</span>
+                <span className="text-lg font-black text-purple-400 font-mono">{fmtUsd(summary.period_profit_usd)}</span>
+                <span className="text-[10px] text-purple-300 font-mono font-bold block">{fmtPct(summary.period_margin_pct)}</span>
               </div>
             </div>
           </div>
@@ -527,13 +795,13 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                       </div>
                     </div>
                     <div className="text-right">
-                      <span className="font-extrabold text-emerald-400">{item.total_units_sold} vendidos</span>
-                      <p className="text-[10px] text-slate-400">${item.total_revenue_usd.toFixed(2)}</p>
+                      <span className="font-extrabold text-emerald-400">{fmtInt(item.total_units_sold)} vendidos</span>
+                      <p className="text-[10px] text-slate-400 font-mono">{fmtUsd(item.total_revenue_usd)}</p>
                     </div>
                   </div>
                 ))}
                 {(data?.top_sellers || []).length === 0 && (
-                  <p className="text-xs text-slate-500 text-center py-4">No hay datos de ventas registrados aún.</p>
+                  <p className="text-xs text-slate-500 text-center py-4">No hay ventas en el rango {displayStartDate} al {displayEndDate}.</p>
                 )}
               </div>
             </div>
@@ -582,6 +850,200 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
               </div>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: DAILY_SALES (Ventas Diarias / Por Artículos) */}
+      {activeTab === 'DAILY_SALES' && (
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-md space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-emerald-400" />
+                <span>Ventas Diarias por Artículo ({displayStartDate} al {displayEndDate})</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Detalle exacto de cada artículo vendido en el período (sin facturas anuladas), en horario oficial de Venezuela.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-emerald-400 font-mono">
+              {fmtInt(filteredSalesByProduct.length)} artículos • {fmtUsd(summary.period_revenue_usd)}
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-800/80 text-slate-300 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="py-2.5 px-3 rounded-l-lg">Código</th>
+                  <th className="py-2.5 px-3">Artículo</th>
+                  <th className="py-2.5 px-3">Categoría</th>
+                  <th className="py-2.5 px-3 text-center">Cant. Vendida</th>
+                  <th className="py-2.5 px-3 text-center">Fact.</th>
+                  <th className="py-2.5 px-3 text-right">Venta ($)</th>
+                  <th className="py-2.5 px-3 text-right">Venta (Bs.)</th>
+                  <th className="py-2.5 px-3 text-right">Costo ($)</th>
+                  <th className="py-2.5 px-3 text-right">Ganancia ($)</th>
+                  <th className="py-2.5 px-3 text-right">Margen</th>
+                  <th className="py-2.5 px-3 rounded-r-lg text-center">Stock Actual</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredSalesByProduct.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-850/60 transition">
+                    <td className="py-2 px-3 font-mono text-slate-400">{item.code}</td>
+                    <td className="py-2 px-3">
+                      <p className="font-extrabold text-white">{item.name}</p>
+                      {item.presentation && <p className="text-[10px] text-slate-400">{item.presentation}</p>}
+                    </td>
+                    <td className="py-2 px-3 text-slate-300">{item.category || 'General'}</td>
+                    <td className="py-2 px-3 text-center font-black text-emerald-400 font-mono">{fmtInt(item.units_sold)}</td>
+                    <td className="py-2 px-3 text-center text-slate-400 font-mono">{fmtInt(item.invoices_count)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-extrabold text-white">{fmtUsd(item.revenue_usd)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-300">{fmtBs(item.revenue_bs)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-amber-400">{fmtUsd(item.cost_usd)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-purple-400">{fmtUsd(item.profit_usd)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-purple-300">{fmtPct(item.margin_pct)}</td>
+                    <td className="py-2 px-3 text-center">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
+                        item.current_stock <= 5 ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-300'
+                      }`}>
+                        {fmtInt(item.current_stock)} und.
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {filteredSalesByProduct.length === 0 && (
+                  <tr>
+                    <td colSpan={11} className="py-8 text-center text-slate-500">
+                      No hay artículos vendidos entre {displayStartDate} y {displayEndDate}.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: SALES_CATEGORIES (Ventas por Categoría en el rango) */}
+      {activeTab === 'SALES_CATEGORIES' && (
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-md space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-400" />
+                <span>Ventas por Categoría ({displayStartDate} al {displayEndDate})</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Desempeño comercial de cada línea de medicamentos dentro del rango seleccionado.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-slate-400 font-mono">
+              {fmtInt(filteredSalesByCategory.length)} categorías con ventas
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-800/80 text-slate-300 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="py-2.5 px-3 rounded-l-lg">Categoría</th>
+                  <th className="py-2.5 px-3 text-center">Artículos Distintos</th>
+                  <th className="py-2.5 px-3 text-center">Unidades Vendidas</th>
+                  <th className="py-2.5 px-3 text-right">Venta ($)</th>
+                  <th className="py-2.5 px-3 text-right">Venta (Bs.)</th>
+                  <th className="py-2.5 px-3 text-right">Costo ($)</th>
+                  <th className="py-2.5 px-3 text-right">Ganancia ($)</th>
+                  <th className="py-2.5 px-3 rounded-r-lg text-right">Margen</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredSalesByCategory.map((cat) => (
+                  <tr key={cat.category} className="hover:bg-slate-850/60 transition">
+                    <td className="py-2.5 px-3 font-extrabold text-white">{cat.category}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-300">{fmtInt(cat.products_count)}</td>
+                    <td className="py-2.5 px-3 text-center font-mono font-black text-blue-400">{fmtInt(cat.units_sold)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-emerald-400">{fmtUsd(cat.revenue_usd)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-300">{fmtBs(cat.revenue_bs)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-amber-400">{fmtUsd(cat.cost_usd)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-purple-400">{fmtUsd(cat.profit_usd)}</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-purple-300">{fmtPct(cat.margin_pct)}</td>
+                  </tr>
+                ))}
+                {filteredSalesByCategory.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
+                      No hay ventas por categoría entre {displayStartDate} y {displayEndDate}.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: SALES_BATCHES (Ventas por Lote en el rango) */}
+      {activeTab === 'SALES_BATCHES' && (
+        <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-md space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                <Warehouse className="w-4 h-4 text-emerald-400" />
+                <span>Ventas por Lote ({displayStartDate} al {displayEndDate})</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Trazabilidad exacta de qué número de lote y vencimiento salió en las ventas del período.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-slate-400 font-mono">
+              {fmtInt(filteredSalesByBatch.length)} lotes vendidos
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-800/80 text-slate-300 uppercase tracking-wider text-[10px]">
+                <tr>
+                  <th className="py-2.5 px-3 rounded-l-lg">N° Lote</th>
+                  <th className="py-2.5 px-3 text-center">Vencimiento</th>
+                  <th className="py-2.5 px-3">Artículo</th>
+                  <th className="py-2.5 px-3 text-center">Vendidos</th>
+                  <th className="py-2.5 px-3 text-right">Venta ($)</th>
+                  <th className="py-2.5 px-3 text-right">Venta (Bs.)</th>
+                  <th className="py-2.5 px-3 text-right">Costo Unit.</th>
+                  <th className="py-2.5 px-3 text-right">Ganancia ($)</th>
+                  <th className="py-2.5 px-3 rounded-r-lg text-center">Stock Rest. Lote</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {filteredSalesByBatch.map((b, idx) => (
+                  <tr key={`${b.product_id}-${b.batch_id ?? 'none'}-${idx}`} className="hover:bg-slate-850/60 transition">
+                    <td className="py-2 px-3 font-mono font-bold text-amber-300">{b.batch_number}</td>
+                    <td className="py-2 px-3 text-center font-mono text-slate-300">{b.expiry_date || '-'}</td>
+                    <td className="py-2 px-3">
+                      <p className="font-extrabold text-white">{b.product_name}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">{b.product_code} • {b.category || 'General'}</p>
+                    </td>
+                    <td className="py-2 px-3 text-center font-black text-emerald-400 font-mono">{fmtInt(b.units_sold)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-white">{fmtUsd(b.revenue_usd)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-300">{fmtBs(b.revenue_bs)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-amber-400">{fmtUsd(b.unit_cost_usd)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-purple-400">{fmtUsd(b.profit_usd)}</td>
+                    <td className="py-2 px-3 text-center font-mono font-bold text-slate-200">{fmtInt(b.remaining_stock)} und.</td>
+                  </tr>
+                ))}
+                {filteredSalesByBatch.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-slate-500">
+                      No hay ventas registradas por lote entre {displayStartDate} y {displayEndDate}.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -636,8 +1098,8 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                       </span>
                     </td>
                     <td className="py-2 px-3 text-center text-slate-400 font-mono">{item.min_stock}</td>
-                    <td className="py-2 px-3 text-right font-mono text-slate-300">${item.cost_price.toFixed(2)}</td>
-                    <td className="py-2 px-3 text-right font-mono text-emerald-400 font-extrabold">${item.selling_price.toFixed(2)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-300">{fmtUsd(item.cost_price)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-emerald-400 font-extrabold">{fmtUsd(item.selling_price)}</td>
                     <td className="py-2 px-3 text-center text-slate-400">{item.warehouse_location || 'Estante'}</td>
                     <td className="py-2 px-3 text-center">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
@@ -710,21 +1172,21 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                       )}
                     </td>
                     <td className="py-2 px-3 text-slate-300">{item.category || 'General'}</td>
-                    <td className="py-2 px-3 text-center font-extrabold text-emerald-400 text-sm">
-                      {item.total_units_sold}
+                    <td className="py-2 px-3 text-center font-extrabold text-emerald-400 text-sm font-mono">
+                      {fmtInt(item.total_units_sold)}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono text-slate-300">${item.selling_price.toFixed(2)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-300">{fmtUsd(item.selling_price)}</td>
                     <td className="py-2 px-3 text-right font-mono font-extrabold text-emerald-400">
-                      ${item.total_revenue_usd.toFixed(2)}
+                      {fmtUsd(item.total_revenue_usd)}
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-slate-300">
-                      Bs. {(item.total_revenue_usd * bcvRate).toFixed(2)}
+                      {fmtBs(item.total_revenue_bs ?? item.total_revenue_usd * bcvRate)}
                     </td>
                     <td className="py-2 px-3 text-center">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
                         item.current_stock <= 5 ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-300'
                       }`}>
-                        {item.current_stock} und.
+                        {fmtInt(item.current_stock)} und.
                       </span>
                     </td>
                   </tr>
@@ -786,16 +1248,16 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                       )}
                     </td>
                     <td className="py-2 px-3 text-slate-300">{item.category || 'General'}</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-200">
-                      {item.current_stock} und.
+                    <td className="py-2 px-3 text-center font-bold text-slate-200 font-mono">
+                      {fmtInt(item.current_stock)} und.
                     </td>
-                    <td className="py-2 px-3 text-right font-mono text-slate-400">${item.cost_price.toFixed(2)}</td>
-                    <td className="py-2 px-3 text-right font-mono text-slate-300">${item.selling_price.toFixed(2)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-400">{fmtUsd(item.cost_price)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-slate-300">{fmtUsd(item.selling_price)}</td>
                     <td className="py-2 px-3 text-right font-mono font-black text-rose-400">
-                      ${item.locked_capital_usd.toFixed(2)}
+                      {fmtUsd(item.locked_capital_usd)}
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-slate-400">
-                      Bs. {(item.locked_capital_usd * bcvRate).toFixed(2)}
+                      {fmtBs(item.locked_capital_usd * bcvRate)}
                     </td>
                     <td className="py-2 px-3 text-center text-slate-400">{item.warehouse_location || 'Depósito'}</td>
                   </tr>
@@ -858,24 +1320,24 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                       <td className="py-2.5 px-3 text-center font-bold text-slate-300">
                         {cat.products_count}
                       </td>
-                      <td className="py-2.5 px-3 text-center font-extrabold text-blue-400">
-                        {cat.units_count.toLocaleString()}
+                      <td className="py-2.5 px-3 text-center font-extrabold text-blue-400 font-mono">
+                        {fmtInt(cat.units_count)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
-                        ${cat.cost_usd.toFixed(2)}
+                        {fmtUsd(cat.cost_usd)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-slate-400">
-                        Bs. {(cat.cost_usd * bcvRate).toFixed(2)}
+                        {fmtBs(cat.cost_usd * bcvRate)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">
-                        ${cat.retail_usd.toFixed(2)}
+                        {fmtUsd(cat.retail_usd)}
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <div className="flex items-center justify-center gap-2">
                           <div className="w-16 bg-slate-800 rounded-full h-1.5 overflow-hidden">
                             <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${Math.min(100, Number(pct))}%` }}></div>
                           </div>
-                          <span className="font-mono text-[10px] text-slate-300 font-bold">{pct}%</span>
+                          <span className="font-mono text-[10px] text-slate-300 font-bold">{fmtPct(pct)}</span>
                         </div>
                       </td>
                     </tr>
@@ -932,9 +1394,9 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                     <td className="py-2 px-3 font-extrabold text-white">{batch.product_name}</td>
                     <td className="py-2 px-3 font-mono text-slate-400">{batch.product_code}</td>
                     <td className="py-2 px-3 text-center font-mono font-bold text-slate-300">{batch.expiry_date}</td>
-                    <td className="py-2 px-3 text-center font-extrabold text-amber-400">{batch.stock} und.</td>
+                    <td className="py-2 px-3 text-center font-extrabold text-amber-400 font-mono">{fmtInt(batch.stock)} und.</td>
                     <td className="py-2 px-3 text-right font-mono font-bold text-rose-400">
-                      ${(batch.stock * batch.cost_price).toFixed(2)}
+                      {fmtUsd(batch.stock * batch.cost_price)}
                     </td>
                     <td className="py-2 px-3 text-center">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
@@ -970,21 +1432,21 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
             <tbody>
               <tr className="border-b border-slate-300">
                 <td className="p-2 font-bold bg-slate-100 w-1/3">Total Artículos Registrados:</td>
-                <td className="p-2">{summary.total_products} productos</td>
+                <td className="p-2">{fmtInt(summary.total_products)} productos</td>
                 <td className="p-2 font-bold bg-slate-100 w-1/3">Total Unidades Físicas:</td>
-                <td className="p-2">{summary.total_units} und.</td>
+                <td className="p-2">{fmtInt(summary.total_units)} und.</td>
               </tr>
               <tr className="border-b border-slate-300">
                 <td className="p-2 font-bold bg-slate-100">Capital a Precio Costo:</td>
-                <td className="p-2 font-bold">${summary.valuation_cost_usd.toFixed(2)} (Bs. {summary.valuation_cost_bs.toFixed(2)})</td>
+                <td className="p-2 font-bold">{fmtUsd(summary.valuation_cost_usd)} ({fmtBs(summary.valuation_cost_bs)})</td>
                 <td className="p-2 font-bold bg-slate-100">Capital a Precio Venta:</td>
-                <td className="p-2 font-bold">${summary.valuation_retail_usd.toFixed(2)} (Bs. {summary.valuation_retail_bs.toFixed(2)})</td>
+                <td className="p-2 font-bold">{fmtUsd(summary.valuation_retail_usd)} ({fmtBs(summary.valuation_retail_bs)})</td>
               </tr>
               <tr>
                 <td className="p-2 font-bold bg-slate-100">Ganancia Proyectada:</td>
-                <td className="p-2 font-bold text-slate-900">${summary.projected_profit_usd.toFixed(2)} (Bs. {summary.projected_profit_bs.toFixed(2)})</td>
+                <td className="p-2 font-bold text-slate-900">{fmtUsd(summary.projected_profit_usd)} ({fmtBs(summary.projected_profit_bs)})</td>
                 <td className="p-2 font-bold bg-slate-100">Margen Comercial Estimado:</td>
-                <td className="p-2 font-bold">{summary.margin_percentage}%</td>
+                <td className="p-2 font-bold">{fmtPct(summary.margin_percentage)}</td>
               </tr>
             </tbody>
           </table>
@@ -1012,7 +1474,7 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                   <td className="p-1 font-bold">{item.name}</td>
                   <td className="p-1 text-center font-bold">{item.total_stock}</td>
                   <td className="p-1 text-center">{item.min_stock}</td>
-                  <td className="p-1 text-right font-mono">${item.selling_price.toFixed(2)}</td>
+                  <td className="p-1 text-right font-mono">{fmtUsd(item.selling_price)}</td>
                   <td className="p-1 text-center">{item.warehouse_location || 'Estante'}</td>
                 </tr>
               ))}
@@ -1040,7 +1502,7 @@ export const InventoryReportView: React.FC<Props> = ({ onBack }) => {
                   <td className="p-1 font-mono">{item.code}</td>
                   <td className="p-1 font-bold">{item.name}</td>
                   <td className="p-1 text-center font-bold">{item.total_units_sold}</td>
-                  <td className="p-1 text-right font-mono">${item.total_revenue_usd.toFixed(2)}</td>
+                  <td className="p-1 text-right font-mono">{fmtUsd(item.total_revenue_usd)}</td>
                   <td className="p-1 text-center">{item.current_stock}</td>
                 </tr>
               ))}

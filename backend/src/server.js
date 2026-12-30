@@ -946,6 +946,25 @@ app.get('/api/products/:id/image', (req, res) => {
   }
 });
 
+function validateUnitCost(rawCost, barcode = '') {
+  if (rawCost === undefined || rawCost === null || typeof rawCost === 'boolean' || String(rawCost).trim() === '') {
+    return { ok: false, error: 'El precio de costo es obligatorio y debe ser un número válido mayor o igual a 0.' };
+  }
+  const num = Number(rawCost);
+  if (!Number.isFinite(num) || num < 0) {
+    return { ok: false, error: 'El precio de costo debe ser un número válido mayor o igual a 0.' };
+  }
+  const cleanBarcode = String(barcode || '').replace(/\D/g, '');
+  const rawDigits = String(rawCost).replace(/\D/g, '');
+  if (cleanBarcode.length >= 8 && rawDigits === cleanBarcode) {
+    return { ok: false, error: `Parece que escaneaste el código de barras "${cleanBarcode}" en el campo de costo. Ingresa el costo unitario real en USD.` };
+  }
+  if (num >= 50000) {
+    return { ok: false, error: `El precio de costo ($${num}) supera el límite máximo permitido (< $50.000). Verifica que no hayas escaneado un código de barras.` };
+  }
+  return { ok: true, value: num };
+}
+
 app.post('/api/products', (req, res) => {
   try {
     const {
@@ -973,7 +992,11 @@ app.post('/api/products', (req, res) => {
       });
     }
 
-    const numCost = Number(cost_price) || 0;
+    const costCheck = validateUnitCost(cost_price, cleanCode);
+    if (!costCheck.ok) {
+      return res.status(400).json({ error: costCheck.error });
+    }
+    const numCost = costCheck.value;
     const numSelling = Number(selling_price) || 0;
     const calcMargin = profit_margin !== undefined && profit_margin !== null && profit_margin !== '' 
       ? Number(profit_margin) 
@@ -1045,7 +1068,11 @@ app.put('/api/products/:id', (req, res) => {
       });
     }
 
-    const numCost = Number(cost_price) || 0;
+    const costCheckPut = validateUnitCost(cost_price, cleanCode);
+    if (!costCheckPut.ok) {
+      return res.status(400).json({ error: costCheckPut.error });
+    }
+    const numCost = costCheckPut.value;
     const numSelling = Number(selling_price) || 0;
     const calcMargin = profit_margin !== undefined && profit_margin !== null && profit_margin !== '' 
       ? Number(profit_margin) 
@@ -1158,10 +1185,18 @@ app.get('/api/batches/expiring', (req, res) => {
 app.post('/api/batches', (req, res) => {
   try {
     const { product_id, batch_number, expiry_date, stock, cost_price } = req.body;
+    const prod = db.prepare('SELECT id, code, cost_price FROM products WHERE id = ?').get(product_id);
+    if (!prod) {
+      return res.status(404).json({ error: 'Producto no encontrado.' });
+    }
+    const costCheck = validateUnitCost(cost_price, prod.code || '');
+    if (!costCheck.ok) {
+      return res.status(400).json({ error: costCheck.error });
+    }
     const result = db.prepare(`
       INSERT INTO batches (product_id, batch_number, expiry_date, stock, initial_stock, cost_price)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(product_id, batch_number, expiry_date, Number(stock), Number(stock), Number(cost_price) || 0);
+    `).run(product_id, batch_number, expiry_date, Number(stock), Number(stock), costCheck.value);
 
     // Record stock movement
     db.prepare(`
@@ -3653,7 +3688,7 @@ app.get('/api/reports/inventory-valuation', requireAnyPermission('reports', 'inv
       SELECT 
         COUNT(DISTINCT p.id) as total_items,
         COALESCE(SUM(b.stock), 0) as total_units,
-        COALESCE(SUM(b.stock * b.cost_price), 0) as valuation_at_cost,
+        COALESCE(SUM(b.stock * CASE WHEN b.cost_price >= 0 AND b.cost_price < 50000 THEN b.cost_price WHEN p.cost_price >= 0 AND p.cost_price < 50000 THEN p.cost_price ELSE 0 END), 0) as valuation_at_cost,
         COALESCE(SUM(b.stock * p.selling_price), 0) as valuation_at_retail
       FROM products p
       LEFT JOIN batches b ON p.id = b.product_id
@@ -3675,29 +3710,43 @@ app.get('/api/reports/inventory-valuation', requireAnyPermission('reports', 'inv
 // ==========================================
 app.get('/api/reports/inventory', requireAnyPermission('reports', 'inventory'), (req, res) => {
   try {
-    // 1. Tasa oficial BCV
+    // 1. Tasa oficial BCV y rango de fechas (por defecto: Hoy en America/Caracas)
     const settings = db.prepare('SELECT exchange_rate FROM settings LIMIT 1').get() || { exchange_rate: 85.0 };
     const bcvRate = Number(settings.exchange_rate) || 85.0;
+
+    const veToday = getVeDateStr();
+    const isIsoDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim());
+    let startDate = isIsoDate(req.query.startDate) ? String(req.query.startDate).trim() : veToday;
+    let endDate = isIsoDate(req.query.endDate) ? String(req.query.endDate).trim() : startDate;
+    if (startDate > endDate) {
+      const tmp = startDate;
+      startDate = endDate;
+      endDate = tmp;
+    }
+
+    const safeBatchCostExpr = `CASE WHEN b.cost_price >= 0 AND b.cost_price < 50000 THEN b.cost_price WHEN p.cost_price >= 0 AND p.cost_price < 50000 THEN p.cost_price ELSE 0 END`;
+    const safeItemCostExpr = `CASE WHEN si.unit_cost > 0 AND si.unit_cost < 50000 THEN si.unit_cost WHEN p.cost_price > 0 AND p.cost_price < 50000 THEN p.cost_price ELSE 0 END`;
+    const safeRateExpr = `CASE WHEN s.exchange_rate > 0 THEN s.exchange_rate ELSE ${Number(bcvRate)} END`;
 
     // 2. Conteo total de artículos
     const countRow = db.prepare('SELECT COUNT(*) as total FROM products').get();
     const totalProducts = countRow ? countRow.total : 0;
 
-    // 3. Valoración general a costo y precio venta
+    // 3. Valoración general a costo y precio venta (con blindaje contra costos corruptos)
     const valuation = db.prepare(`
       SELECT 
         COUNT(DISTINCT p.id) as products_with_batches,
         COALESCE(SUM(b.stock), 0) as total_units,
-        COALESCE(SUM(b.stock * b.cost_price), 0) as total_cost_usd,
+        COALESCE(SUM(b.stock * (${safeBatchCostExpr})), 0) as total_cost_usd,
         COALESCE(SUM(b.stock * p.selling_price), 0) as total_retail_usd
       FROM products p
       LEFT JOIN batches b ON p.id = b.product_id
     `).get();
 
     const totalUnits = Number(valuation.total_units) || 0;
-    const totalCostUsd = Number(valuation.total_cost_usd) || 0;
-    const totalRetailUsd = Number(valuation.total_retail_usd) || 0;
-    const projectedProfitUsd = totalRetailUsd - totalCostUsd;
+    const totalCostUsd = Number((Number(valuation.total_cost_usd) || 0).toFixed(2));
+    const totalRetailUsd = Number((Number(valuation.total_retail_usd) || 0).toFixed(2));
+    const projectedProfitUsd = Number((totalRetailUsd - totalCostUsd).toFixed(2));
     const marginPct = totalRetailUsd > 0 ? ((projectedProfitUsd / totalRetailUsd) * 100).toFixed(1) : '0.0';
 
     // 4. Artículos con poco stock o agotados (total_stock <= min_stock)
@@ -3717,59 +3766,214 @@ app.get('/api/reports/inventory', requireAnyPermission('reports', 'inventory'), 
       ORDER BY total_stock ASC, p.name ASC
     `).all();
 
-    // 5. Artículos más vendidos (Top ventas / Mayor rotación)
-    const topSellers = db.prepare(`
+    // 5. Ventas del período por artículo (excluyendo facturas anuladas, hora Venezuela)
+    const salesByProductRaw = db.prepare(`
       SELECT 
         p.id, p.code, p.name, p.generic_name, p.category, p.presentation,
         p.selling_price, p.cost_price,
-        COALESCE(SUM(si.quantity), 0) as total_units_sold,
-        COALESCE(SUM(si.subtotal), 0) as total_revenue_usd,
+        COALESCE(SUM(si.quantity), 0) as units_sold,
+        COUNT(DISTINCT s.id) as invoices_count,
+        COALESCE(SUM(si.subtotal), 0) as revenue_usd,
+        COALESCE(SUM(si.subtotal * (${safeRateExpr})), 0) as revenue_bs,
+        COALESCE(SUM(si.quantity * (${safeItemCostExpr})), 0) as cost_usd,
         COALESCE((SELECT SUM(stock) FROM batches WHERE product_id = p.id), 0) as current_stock
-      FROM products p
-      JOIN sale_items si ON p.id = si.product_id
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      JOIN products p ON si.product_id = p.id
+      WHERE COALESCE(s.status, 'PAID') != 'VOIDED'
+        AND ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?)
       GROUP BY p.id
-      HAVING total_units_sold > 0
-      ORDER BY total_units_sold DESC, total_revenue_usd DESC
-      LIMIT 25
-    `).all();
+      HAVING units_sold > 0
+      ORDER BY units_sold DESC, revenue_usd DESC
+    `).all(startDate, endDate);
 
-    // 6. Artículos que no se han vendido ("Huesos" / Cero rotación)
+    const salesByProduct = salesByProductRaw.map((r) => {
+      const revUsd = Number((Number(r.revenue_usd) || 0).toFixed(2));
+      const revBs = Number((Number(r.revenue_bs) || 0).toFixed(2));
+      const costUsd = Number((Number(r.cost_usd) || 0).toFixed(2));
+      const profitUsd = Number((revUsd - costUsd).toFixed(2));
+      const margin = revUsd > 0 ? Number(((profitUsd / revUsd) * 100).toFixed(1)) : 0;
+      return {
+        ...r,
+        units_sold: Number(r.units_sold) || 0,
+        invoices_count: Number(r.invoices_count) || 0,
+        revenue_usd: revUsd,
+        revenue_bs: revBs,
+        cost_usd: costUsd,
+        profit_usd: profitUsd,
+        margin_pct: margin,
+        current_stock: Number(r.current_stock) || 0
+      };
+    });
+
+    // Top 25 más vendidos en el período
+    const topSellers = salesByProduct.slice(0, 25).map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      generic_name: r.generic_name,
+      category: r.category,
+      presentation: r.presentation,
+      selling_price: r.selling_price,
+      cost_price: r.cost_price,
+      total_units_sold: r.units_sold,
+      total_revenue_usd: r.revenue_usd,
+      total_revenue_bs: r.revenue_bs,
+      current_stock: r.current_stock
+    }));
+
+    // 5B. Ventas del período por categoría
+    const salesByCategoryRaw = db.prepare(`
+      SELECT 
+        COALESCE(NULLIF(TRIM(p.category), ''), 'Sin Categoría') as category,
+        COUNT(DISTINCT p.id) as products_count,
+        COALESCE(SUM(si.quantity), 0) as units_sold,
+        COALESCE(SUM(si.subtotal), 0) as revenue_usd,
+        COALESCE(SUM(si.subtotal * (${safeRateExpr})), 0) as revenue_bs,
+        COALESCE(SUM(si.quantity * (${safeItemCostExpr})), 0) as cost_usd
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      JOIN products p ON si.product_id = p.id
+      WHERE COALESCE(s.status, 'PAID') != 'VOIDED'
+        AND ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?)
+      GROUP BY COALESCE(NULLIF(TRIM(p.category), ''), 'Sin Categoría')
+      ORDER BY revenue_usd DESC, units_sold DESC
+    `).all(startDate, endDate);
+
+    const salesByCategory = salesByCategoryRaw.map((r) => {
+      const revUsd = Number((Number(r.revenue_usd) || 0).toFixed(2));
+      const revBs = Number((Number(r.revenue_bs) || 0).toFixed(2));
+      const costUsd = Number((Number(r.cost_usd) || 0).toFixed(2));
+      const profitUsd = Number((revUsd - costUsd).toFixed(2));
+      const margin = revUsd > 0 ? Number(((profitUsd / revUsd) * 100).toFixed(1)) : 0;
+      return {
+        category: r.category,
+        products_count: Number(r.products_count) || 0,
+        units_sold: Number(r.units_sold) || 0,
+        revenue_usd: revUsd,
+        revenue_bs: revBs,
+        cost_usd: costUsd,
+        profit_usd: profitUsd,
+        margin_pct: margin
+      };
+    });
+
+    // 5C. Ventas del período por lote
+    const salesByBatchRaw = db.prepare(`
+      SELECT 
+        si.batch_id,
+        COALESCE(b.batch_number, 'SIN LOTE') as batch_number,
+        COALESCE(b.expiry_date, '') as expiry_date,
+        COALESCE(b.stock, 0) as remaining_stock,
+        p.id as product_id,
+        p.code as product_code,
+        p.name as product_name,
+        COALESCE(NULLIF(TRIM(p.category), ''), 'General') as category,
+        COALESCE(SUM(si.quantity), 0) as units_sold,
+        COALESCE(SUM(si.subtotal), 0) as revenue_usd,
+        COALESCE(SUM(si.subtotal * (${safeRateExpr})), 0) as revenue_bs,
+        COALESCE(SUM(si.quantity * (${safeItemCostExpr})), 0) as cost_usd
+      FROM sale_items si
+      JOIN sales s ON si.sale_id = s.id
+      JOIN products p ON si.product_id = p.id
+      LEFT JOIN batches b ON si.batch_id = b.id
+      WHERE COALESCE(s.status, 'PAID') != 'VOIDED'
+        AND ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?)
+      GROUP BY p.id, si.batch_id
+      ORDER BY revenue_usd DESC, units_sold DESC
+    `).all(startDate, endDate);
+
+    const salesByBatch = salesByBatchRaw.map((r) => {
+      const units = Number(r.units_sold) || 0;
+      const revUsd = Number((Number(r.revenue_usd) || 0).toFixed(2));
+      const revBs = Number((Number(r.revenue_bs) || 0).toFixed(2));
+      const costUsd = Number((Number(r.cost_usd) || 0).toFixed(2));
+      const profitUsd = Number((revUsd - costUsd).toFixed(2));
+      const margin = revUsd > 0 ? Number(((profitUsd / revUsd) * 100).toFixed(1)) : 0;
+      return {
+        batch_id: r.batch_id,
+        batch_number: r.batch_number,
+        expiry_date: r.expiry_date,
+        product_id: r.product_id,
+        product_code: r.product_code,
+        product_name: r.product_name,
+        category: r.category,
+        units_sold: units,
+        revenue_usd: revUsd,
+        revenue_bs: revBs,
+        unit_cost_usd: units > 0 ? Number((costUsd / units).toFixed(2)) : 0,
+        cost_usd: costUsd,
+        profit_usd: profitUsd,
+        margin_pct: margin,
+        remaining_stock: Number(r.remaining_stock) || 0
+      };
+    });
+
+    // Totales de ventas del período
+    const periodInvoicesRow = db.prepare(`
+      SELECT COUNT(*) as cnt
+      FROM sales s
+      WHERE COALESCE(s.status, 'PAID') != 'VOIDED'
+        AND ${veDateSql('s.created_at')} BETWEEN date(?) AND date(?)
+    `).get(startDate, endDate);
+
+    const periodUnitsSold = salesByProduct.reduce((acc, r) => acc + r.units_sold, 0);
+    const periodRevenueUsd = Number(salesByProduct.reduce((acc, r) => acc + r.revenue_usd, 0).toFixed(2));
+    const periodRevenueBs = Number(salesByProduct.reduce((acc, r) => acc + r.revenue_bs, 0).toFixed(2));
+    const periodCostUsd = Number(salesByProduct.reduce((acc, r) => acc + r.cost_usd, 0).toFixed(2));
+    const periodProfitUsd = Number((periodRevenueUsd - periodCostUsd).toFixed(2));
+    const periodMarginPct = periodRevenueUsd > 0 ? ((periodProfitUsd / periodRevenueUsd) * 100).toFixed(1) : '0.0';
+
+    // 6. Artículos que no se han vendido ("Huesos" / Cero rotación histórica real)
     const deadStock = db.prepare(`
       SELECT 
         p.id, p.code, p.name, p.generic_name, p.category, p.presentation, p.laboratory,
         p.cost_price, p.selling_price, p.warehouse_location, p.created_at,
         COALESCE(SUM(b.stock), 0) as current_stock,
-        COALESCE(SUM(b.stock * b.cost_price), 0) as locked_capital_usd
+        COALESCE(SUM(b.stock * (${safeBatchCostExpr})), 0) as locked_capital_usd
       FROM products p
       LEFT JOIN batches b ON p.id = b.product_id
-      WHERE p.id NOT IN (SELECT DISTINCT product_id FROM sale_items)
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.product_id = p.id
+          AND COALESCE(s.status, 'PAID') != 'VOIDED'
+      )
       GROUP BY p.id
       ORDER BY current_stock DESC, locked_capital_usd DESC, p.name ASC
       LIMIT 50
-    `).all();
+    `).all().map((r) => ({
+      ...r,
+      locked_capital_usd: Number((Number(r.locked_capital_usd) || 0).toFixed(2))
+    }));
 
-    // 7. Resumen de inventario por categoría
+    // 7. Resumen de inventario por categoría (valoración actual)
     const categories = db.prepare(`
       SELECT 
         p.category,
         COUNT(DISTINCT p.id) as products_count,
         COALESCE(SUM(b.stock), 0) as units_count,
-        COALESCE(SUM(b.stock * b.cost_price), 0) as cost_usd,
+        COALESCE(SUM(b.stock * (${safeBatchCostExpr})), 0) as cost_usd,
         COALESCE(SUM(b.stock * p.selling_price), 0) as retail_usd
       FROM products p
       LEFT JOIN batches b ON p.id = b.product_id
       GROUP BY p.category
       ORDER BY cost_usd DESC
-    `).all();
+    `).all().map((r) => ({
+      ...r,
+      cost_usd: Number((Number(r.cost_usd) || 0).toFixed(2)),
+      retail_usd: Number((Number(r.retail_usd) || 0).toFixed(2))
+    }));
 
-    // 8. Lotes próximos a vencer (< 60 días) o vencidos
-    const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
-    const in60Days = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    // 8. Lotes próximos a vencer (< 60 días) o vencidos en horario Venezuela
+    const todayStr = veToday;
+    const in60Days = getVeDateStr(new Date(Date.now() + 60 * 24 * 60 * 60 * 1000));
 
     const expiringBatches = db.prepare(`
       SELECT 
-        b.id, b.batch_number, b.expiry_date, b.stock, b.cost_price,
+        b.id, b.batch_number, b.expiry_date, b.stock,
+        (${safeBatchCostExpr}) as cost_price,
         p.id as product_id, p.name as product_name, p.code as product_code, p.category,
         CASE 
           WHEN b.expiry_date < ? THEN 'EXPIRED'
@@ -3783,23 +3987,35 @@ app.get('/api/reports/inventory', requireAnyPermission('reports', 'inventory'), 
     `).all(todayStr, in60Days);
 
     res.json({
+      date_range: { startDate, endDate },
       summary: {
         total_products: totalProducts,
         total_units: totalUnits,
         valuation_cost_usd: totalCostUsd,
-        valuation_cost_bs: totalCostUsd * bcvRate,
+        valuation_cost_bs: Number((totalCostUsd * bcvRate).toFixed(2)),
         valuation_retail_usd: totalRetailUsd,
-        valuation_retail_bs: totalRetailUsd * bcvRate,
+        valuation_retail_bs: Number((totalRetailUsd * bcvRate).toFixed(2)),
         projected_profit_usd: projectedProfitUsd,
-        projected_profit_bs: projectedProfitUsd * bcvRate,
+        projected_profit_bs: Number((projectedProfitUsd * bcvRate).toFixed(2)),
         margin_percentage: marginPct,
         low_stock_count: lowStockItems.length,
         out_of_stock_count: lowStockItems.filter(i => i.stock_status === 'OUT').length,
         dead_stock_count: deadStock.length,
-        bcv_rate: bcvRate
+        bcv_rate: bcvRate,
+        period_invoices_count: Number(periodInvoicesRow?.cnt) || 0,
+        period_products_sold_count: salesByProduct.length,
+        period_units_sold: periodUnitsSold,
+        period_revenue_usd: periodRevenueUsd,
+        period_revenue_bs: periodRevenueBs,
+        period_cost_usd: periodCostUsd,
+        period_profit_usd: periodProfitUsd,
+        period_margin_pct: periodMarginPct
       },
       low_stock_items: lowStockItems,
       top_sellers: topSellers,
+      sales_by_product: salesByProduct,
+      sales_by_category: salesByCategory,
+      sales_by_batch: salesByBatch,
       dead_stock: deadStock,
       categories: categories,
       expiring_batches: expiringBatches
